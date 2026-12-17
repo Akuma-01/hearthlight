@@ -1,0 +1,7 @@
+{
+	"app": "npx tsx bin/app.ts",
+	"context": {
+		"modelId": "us.amazon.nova-micro-v1:0",
+		"instanceType": "t4g.micro"
+	}
+}

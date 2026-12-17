@@ -1,0 +1,128 @@
+# Decisions
+
+Each entry is one change from `hearthlight-architecture.md`: what changed and why. All tuning numbers live in `shared/src/config.ts`.
+
+## Game rules and numbers
+
+**Burn curve is steeper: 0.85 / 1.1 / 1.3 / 1.45 / 1.65 fuel/s (doc: 0.8 to 1.35).**
+I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, 5 to 14 wins in 50 go below 15 fuel, and win rates stay in a similar band (64 / 72 / 60 / 44%).
+
+**Team burn scaling is 0.44 / 0.64 / 0.74 / 0.8 for 1 to 4 players (doc: 0.5 / 0.75 / 0.9 / 1.0).**
+This keeps the steeper curve survivable for small teams. Bots count toward team size. Bots are worse carriers than people, so treat these as a starting point for real playtests, not final values.
+
+**The fire smoulders below 20 fuel: burn is multiplied by 0.55.**
+This is new. It stretches the last few points of fuel so the team has time to see the danger and send a runner. In practice it turns "suddenly dead" into "almost dead, someone sprinting home with coal", which is the moment the brief asks for.
+
+**Light radius is 120 + 2.8 × fuel (doc: 140 + 3.6 × fuel).**
+The tree line starts 230 units from the cabin. At 50 fuel the doc's formula lights 320 units, well into the trees; the new one lights 260, so the dark is right at the edge of the clearing and the ring visibly shrinks through a wave.
+
+**Coal is worth 34 fuel (doc: 30).**
+Coal sits 880 to 1120 units out and a coal run costs far more warmth than a wood run, so it should be worth almost three logs. This is a judgement call, not a measured result.
+
+**Warmth drains at 2/s outside during the lull (doc: 4/s at all times outside waves).**
+The lull is meant to be a breath, a time to restock and regroup. A gentler drain makes going out during it a reasonable choice instead of a punishment.
+
+**Flares: one spawns in the cabin chest at each wave start, only for teams of 2 or more, and only if no flare is already in play.**
+The doc says one per wave. Solo players get the automatic self-revive instead, so a solo flare would be dead weight in a slot. Not stacking flares keeps the chest from turning into a stockpile.
+
+**Solo self-revive fires 2.5 s after the collapse and restores 40 warmth.**
+The short delay makes the collapse register on screen before you get back up.
+
+**Interaction is one context key (E) and the server picks the target.**
+The doc had a separate `interact` message with `targetId` and `action`. Now the input message carries an `act` flag, and the server resolves it in a fixed priority order: let go of a drag, open the sled, start dragging a downed teammate, pick up the nearest item. Holding E at the hearth feeds one item every 0.35 s. This removes a whole class of "client claimed a target it cannot see" checks, and it is simpler to play.
+
+**Players can drop an item (Shift+1 or Shift+2).**
+New. Without it a slot holding oil you don't want is stuck until you use it.
+
+**Headwind applies when the movement direction points toward the cabin with a dot product above 0.3.**
+The doc only says "moving toward the cabin". This threshold keeps sideways movement unaffected.
+
+**Item counts: about 46 wood, 7 coal and 6 oil on the map, topped up every 2.5 s; 4 wood at the door during prep.**
+Tuned so wood is never far, coal always means a trip, and prep has something to pick up right away for the guided prompts.
+
+## Director
+
+**The Bedrock call starts 10 s before the wave ends, not at the start of the lull.**
+Its answer is then ready the moment the lull begins, so the reason banner appears on time. If no answer has arrived when the lull starts, the rule-based pick is used immediately. The model has 3 s; a timeout, an error or invalid output each fall back to rules.
+
+**The model receives numbers only: wave, fuel, average warmth, downs, fuel change, team size, previous modifier, and the allowed ids.**
+No names, ids, chat or anything typed by a player. The reason is stripped of control characters and anything outside letters, numbers, punctuation and spaces, then cut to 90 characters.
+
+**Default model is Amazon Nova Micro (`us.amazon.nova-micro-v1:0`), configurable with `-c modelId=...` or `-c modelId=none`.**
+The job is a constrained choice from two or three options plus one sentence. A tiny, cheap model with forced tool use is enough.
+
+**The supply sled is only offered to teams of 2 or more.**
+As in the doc. A solo team that is struggling gets `steady_storm`.
+
+## Network and protocol
+
+**Snapshots carry `ackSeq`, `pulseCd`, `flares`, `modifier`, `selfRevive` and the sled, plus per-player `dt` (downed seconds left) and `c` (rescue count).**
+The HUD needs them and they are a few bytes each.
+
+**Inputs are processed one per tick, two per tick when more than 2 are queued, queue capped at 6.**
+This absorbs network jitter without letting a client speed up by flooding inputs. Stale sequence numbers are dropped.
+
+**Rate limit: token bucket with a burst of 40 and a refill of 30 per second, max payload 1024 bytes, 12 joins per IP per minute.**
+The doc asks for limits without numbers. The client sends 20 inputs per second, so 30 per second leaves room for pings and actions.
+
+**Visibility filtering also hides items that no one has discovered from the bots.**
+Bots read the same "team knows about this item" set that drives what clients see, so they cannot walk straight to coal in the dark.
+
+## Data
+
+**Seat claims are held in server memory, not in DynamoDB.**
+A room lives on exactly one process, and Node runs the join handler to completion before anything else touches the room, so an in-memory seat check is already atomic. A DynamoDB seat item would add a round trip to every join without making it any safer. DynamoDB still reserves room codes with a conditional write (`attribute_not_exists(PK) OR ttl < now`), so two rooms can never share a code, even across a restart.
+
+**Runs are stored under `PK = RUNS`, `SK = <endedAt>#<id>`, plus an atomic counter item `STATS / GLOBAL`.**
+This lets `/api/runs` read the latest runs with one query instead of a scan. Fine at this scale. A hot partition only matters at thousands of writes per second.
+
+**Without `TABLE_NAME` the server uses an in-memory store.**
+So `npm start` works with no AWS account.
+
+## Architecture and AWS
+
+**S3 + CloudFront instead of Amplify for the client.**
+One CloudFront distribution serves the static files from S3 and routes `/ws` and `/api/*` to the game server. One domain, no CORS, and the page and socket share TLS. Amplify would have been a second service and a second URL for no gain.
+
+**EC2 t4g.micro (ARM), Amazon Linux 2023, Elastic IP, public subnet, no NAT gateway.**
+The smallest instance that comfortably runs a 20 Hz loop for several rooms. A NAT gateway would cost more than everything else combined.
+
+**The security group admits only CloudFront's origin-facing prefix list, looked up at deploy time by a custom resource.**
+As the doc intends. The lookup avoids hard-coding a region-specific prefix list id.
+
+**The CloudFront to EC2 hop is plain HTTP on port 8080.**
+TLS ends at CloudFront. Adding TLS on the origin would need a domain and certificate on the instance. See known issues.
+
+**The server ships as one esbuild bundle uploaded as a CDK asset; user data installs Node 22, pulls the bundle and runs it under systemd.**
+No container registry and no build on the instance, so a deploy is fast and repeatable.
+
+**CloudWatch: tick p95 and max, rooms, players, messages, Director fallbacks and reconnects as custom metrics; alarms on tick overrun, a silent server, process restarts, and an EC2 auto-recover alarm; one dashboard.**
+The doc lists the metrics. The auto-recover alarm is extra and costs nothing.
+
+## Client
+
+**Tilted 2.5D camera instead of a flat top-down view.**
+The ground plane is squashed to 78% vertically. Trees, players, cabin walls, lantern posts and the hearth flames are drawn upright and sorted by depth. A tree standing between you and the camera fades out. The darkness mask is drawn with the same squash, so light pools sit on the ground. This is a rendering choice only: the simulation is still flat 2D.
+
+**UI in a "dark chip" style: caps labels, hexagon key glyphs, bracketed groups, segmented meters, an angled timer.**
+Requested during development, with reference images.
+
+**Title screen with a live attract scene and companions (bots) picked on the title screen.**
+"Light the fire" starts a solo match with 0 to 3 bots in one click, which meets the 30-second rule. Bots fill empty seats in hosted rooms too.
+
+**Ping is Q, then 1 / 2 / 3; also Q then click.**
+As in the doc, plus a small on-screen menu.
+
+**Self-hosted fonts (Fredoka, Barlow Condensed, both OFL).**
+No third-party requests from the page.
+
+**Icons are typographic key caps and canvas-drawn item sprites, not an icon set.**
+No icon library was reachable from the build environment.
+
+**Dev scene tools (`window.__hl.dev`) exist only when the server runs with `DEV_TOOLS=1`.**
+They were used to script screenshots of specific moments. The server ignores dev messages otherwise.
+
+## AI tools used during development
+
+- **Claude Code** (Anthropic): planning, writing the code, tests, infrastructure and documentation, running the test, balance, network and screenshot scripts, and reviewing screenshots.
+- **Amazon Bedrock (Nova Micro)** runs inside the game as the Blizzard Director. It was not called during development, because no working AWS credentials were available. See the README.

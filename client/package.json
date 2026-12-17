@@ -1,0 +1,15 @@
+{
+	"name": "@hearthlight/client",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build"
+	},
+	"dependencies": {
+		"zod": "^3.23.0"
+	},
+	"devDependencies": {
+		"vite": "^6.0.0"
+	}
+}

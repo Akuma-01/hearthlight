@@ -1,0 +1,17 @@
+{
+	"name": "@hearthlight/infra",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"synth": "cdk synth -q --no-notices",
+		"deploy": "cdk bootstrap --no-notices && cdk deploy --require-approval never --no-notices --outputs-file cdk-outputs.json",
+		"destroy": "cdk destroy --force --no-notices"
+	},
+	"dependencies": {
+		"aws-cdk-lib": "^2.170.0",
+		"constructs": "^10.4.0"
+	},
+	"devDependencies": {
+		"aws-cdk": "^2.170.0"
+	}
+}

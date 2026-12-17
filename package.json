@@ -1,0 +1,29 @@
+{
+	"name": "hearthlight",
+	"private": true,
+	"type": "module",
+	"workspaces": [
+		"server",
+		"client",
+		"infra"
+	],
+	"scripts": {
+		"dev": "concurrently -n server,client \"npm -w server run dev\" \"npm -w client run dev\"",
+		"build": "npm -w client run build && npm -w server run build",
+		"start": "npm run build && node server/dist/server.mjs",
+		"test": "vitest run",
+		"typecheck": "tsc -p server && tsc -p client && tsc -p infra",
+		"sim": "tsx scripts/balance.ts",
+		"deploy": "npm run build && npm -w infra run deploy",
+		"destroy": "npm -w infra run destroy",
+		"netsim": "npm run build && tsx scripts/netsim.ts",
+		"synth": "npm run build && npm -w infra run synth"
+	},
+	"devDependencies": {
+		"concurrently": "^9.1.0",
+		"tsx": "^4.19.0",
+		"typescript": "^5.6.0",
+		"vitest": "^2.1.0",
+		"@types/node": "^22.0.0"
+	}
+}

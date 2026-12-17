@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Hearthlight</title>
+	<meta name="description"
+		content="Keep the hearth alive through five blizzard waves. Co-op, 1 to 4 players, in the browser." />
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+	<link rel="preload" href="/fonts/Fredoka-700.woff2" as="font" type="font/woff2" crossorigin />
+	<link rel="preload" href="/fonts/BarlowCondensed-700.woff2" as="font" type="font/woff2" crossorigin />
+	<link rel="stylesheet" href="/fonts/fonts.css" />
+	<link rel="stylesheet" href="/src/style.css" />
+</head>
+
+<body>
+	<canvas id="game"></canvas>
+
+	<section id="title" class="screen">
+		<div class="title-block">
+			<h1 class="logo"><span>Hearth</span><span>light</span></h1>
+			<p class="tagline">Keep the fire alive until dawn</p>
+		</div>
+		<nav class="menu" id="menu">
+			<button class="menu-item selected" id="play-solo">Light the fire</button>
+			<div class="menu-sub" id="solo-sub">
+				<span class="sub-label">Companions</span>
+				<button class="arrow" id="bots-down" aria-label="Fewer bot companions">&lsaquo;</button>
+				<span id="bots-value" class="sub-value">2 bots</span>
+				<button class="arrow" id="bots-up" aria-label="More bot companions">&rsaquo;</button>
+			</div>
+			<button class="menu-item" id="host">Host a cabin</button>
+			<button class="menu-item" id="join-open">Join a cabin</button>
+			<div class="menu-sub hidden" id="join-sub">
+				<input id="code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
+				<button class="chip-btn" id="join">Join</button>
+			</div>
+		</nav>
+		<label class="name-row"><span class="sub-label">Name</span><input id="name" maxlength="16" autocomplete="off"
+				spellcheck="false" /></label>
+		<p id="title-error" class="error" role="alert"></p>
+		<div id="history" class="history brackets"></div>
+		<div class="keys-hint">
+			<span><i class="hex">W</i><i class="hex">A</i><i class="hex">S</i><i class="hex">D</i> Move</span>
+			<span><i class="hex">E</i> Pick up / feed / drag</span>
+			<span><i class="hex">1</i><i class="hex">2</i> Use</span>
+			<span><i class="hex">Q</i> Ping</span>
+			<span><i class="hex wide">Space</i> Hearth pulse</span>
+		</div>
+	</section>
+
+	<section id="lobby" class="screen hidden">
+		<div class="slab lobby-slab">
+			<p class="eyebrow">Cabin code</p>
+			<div class="code-row"><span id="lobby-code" class="bigcode"></span><button class="chip-btn"
+					id="copy-link">Copy invite link</button></div>
+			<ul id="lobby-players" class="players"></ul>
+			<div id="lobby-bots" class="menu-sub">
+				<span class="sub-label">Bot companions</span>
+				<button class="arrow" id="lobby-bots-down" aria-label="Fewer bots">&lsaquo;</button>
+				<span id="lobby-bots-value" class="sub-value">0</span>
+				<button class="arrow" id="lobby-bots-up" aria-label="More bots">&rsaquo;</button>
+			</div>
+			<button id="ready" class="menu-item selected">I'm ready</button>
+			<p class="muted">The night begins when everyone is ready.</p>
+		</div>
+	</section>
+
+	<section id="hud" class="hidden">
+		<div class="hud-top">
+			<div id="phase-label" class="phase-chip"></div>
+			<div class="timer-slab"><span id="timer"></span></div>
+			<div class="pips" id="pips"></div>
+		</div>
+		<div class="hud-left">
+			<div class="meter"><span class="tag tag-fire">Hearth</span>
+				<div class="segs" id="fuel-segs"></div><span class="num" id="fuel-num"></span>
+			</div>
+			<div class="meter"><span class="tag tag-ice">Warmth</span>
+				<div class="segs" id="warmth-segs"></div><span class="num" id="warmth-num"></span>
+			</div>
+			<div class="hud-notes"><span id="pulse-state" class="note"></span><span id="modifier"
+					class="note ice"></span></div>
+		</div>
+		<ul id="team" class="hud-right"></ul>
+		<div class="hud-bottom">
+			<div id="prompt" class="bubble"></div>
+			<div class="bottom-row">
+				<div class="brackets actions" id="actions"></div>
+				<div class="brackets slots">
+					<div class="slot" id="slot0"><canvas width="88" height="88"></canvas><i class="hex mini">1</i></div>
+					<div class="slot" id="slot1"><canvas width="88" height="88"></canvas><i class="hex mini">2</i></div>
+				</div>
+			</div>
+		</div>
+		<div id="banner" class="banner"></div>
+		<div id="ping-menu" class="ping-menu hidden">
+			<button data-mark="coal" class="action"><i class="hex">1</i>Coal here</button>
+			<button data-mark="help" class="action"><i class="hex">2</i>Help me</button>
+			<button data-mark="back" class="action"><i class="hex">3</i>Come back</button>
+		</div>
+		<div id="toasts" class="toasts"></div>
+		<div id="net" class="net"></div>
+	</section>
+
+	<section id="end" class="screen hidden">
+		<div class="slab end-slab brackets">
+			<p id="end-eyebrow" class="eyebrow"></p>
+			<h2 id="end-title"></h2>
+			<p id="end-cause" class="cause"></p>
+			<div id="end-facts" class="facts"></div>
+			<table class="recap">
+				<thead>
+					<tr>
+						<th>Player</th>
+						<th>Fuel carried</th>
+						<th>Coal</th>
+						<th>Rescues</th>
+						<th>Downs</th>
+					</tr>
+				</thead>
+				<tbody id="end-rows"></tbody>
+			</table>
+			<div class="end-actions"><button id="rematch" class="menu-item selected">Rematch</button><button id="leave"
+					class="menu-item">Leave</button></div>
+		</div>
+	</section>
+
+	<script type="module" src="/src/main.ts"></script>
+</body>
+
+</html>

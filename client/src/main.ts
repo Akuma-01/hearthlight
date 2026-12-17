@@ -1,0 +1,631 @@
+import { CONFIG, type ItemKind, type MarkKind } from '../../shared/src/config';
+import type { PlayerView, ServerEvent, ServerMsg, Snapshot } from '../../shared/src/protocol';
+import { buildWorld, insideCabin, type World } from '../../shared/src/world';
+import { Audio } from './audio';
+import { Net } from './net';
+import { drawItem, PLAYER_COLORS, Renderer, type Mark, type Pulse } from './render';
+import { Interpolator, Predictor } from './sync';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const canvas = $<HTMLCanvasElement>('game');
+const renderer = new Renderer(canvas);
+const audio = new Audio();
+const net = new Net();
+const interp = new Interpolator();
+let predictor: Predictor | null = null;
+
+let screen: 'title' | 'lobby' | 'game' | 'end' = 'title';
+let myId = '';
+let code = '';
+let token = '';
+let solo = false;
+let world: World | null = null;
+let snap: Snapshot | null = null;
+let order: string[] = [];
+const marks: Mark[] = [];
+const pulses: Pulse[] = [];
+const facing = new Map<string, number>();
+const lastPos = new Map<string, { x: number; y: number }>();
+let feedFlash = 0;
+let serverPrompt: { text: string; until: number } | null = null;
+let reconnecting = false;
+let fedOnce = false;
+let pickedOnce = false;
+let botChoice = 2;
+let aiming = false;
+let mouse = { x: 0, y: 0 };
+const attractWorld = buildWorld(11);
+renderer.setWorld(attractWorld);
+const attractItems = [0, 1, 2, 3, 4].map((i) => ({ id: -i - 1, k: (i === 4 ? 'coal' : 'wood') as ItemKind, x: attractWorld.door.x - 50 + i * 26, y: attractWorld.door.y + 46 + (i % 2) * 14 }));
+
+// ------------------------------------------------------------ title
+
+const nameInput = $<HTMLInputElement>('name');
+nameInput.value = localStorage.getItem('hl-name') ?? `Wanderer ${Math.floor(10 + Math.random() * 89)}`;
+const codeInput = $<HTMLInputElement>('code');
+const urlCode = new URLSearchParams(location.search).get('c');
+if (urlCode) codeInput.value = urlCode.toUpperCase().slice(0, 4);
+
+const BOT_LABEL = ['No bots', '1 bot', '2 bots', '3 bots'];
+function setBots(n: number): void {
+	botChoice = Math.max(0, Math.min(3, n));
+	$('bots-value').textContent = BOT_LABEL[botChoice];
+}
+setBots(Number(localStorage.getItem('hl-bots') ?? 2));
+$('bots-down').onclick = () => { setBots(botChoice - 1); localStorage.setItem('hl-bots', String(botChoice)); };
+$('bots-up').onclick = () => { setBots(botChoice + 1); localStorage.setItem('hl-bots', String(botChoice)); };
+let lobbyBots = 0;
+$('lobby-bots-down').onclick = () => net.send({ t: 'bots', count: Math.max(0, lobbyBots - 1) });
+$('lobby-bots-up').onclick = () => net.send({ t: 'bots', count: Math.min(3, lobbyBots + 1) });
+$('join-open').onclick = () => {
+	$('join-sub').classList.remove('hidden');
+	codeInput.focus();
+};
+if (urlCode) $('join-sub').classList.remove('hidden');
+
+const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>('#menu .menu-item')];
+function selectMenu(el: HTMLElement): void { for (const m of menuItems()) m.classList.toggle('selected', m === el); }
+for (const m of menuItems()) m.addEventListener('mouseenter', () => selectMenu(m));
+if (urlCode) selectMenu($('join-open'));
+addEventListener('keydown', (e) => {
+	if (screen !== 'title' || (e.target as HTMLElement).tagName === 'INPUT') return;
+	const items = menuItems();
+	const i = items.findIndex((m) => m.classList.contains('selected'));
+	if (e.key === 'ArrowDown') { selectMenu(items[(i + 1) % items.length]); e.preventDefault(); }
+	if (e.key === 'ArrowUp') { selectMenu(items[(i + items.length - 1) % items.length]); e.preventDefault(); }
+	if (e.key === 'ArrowLeft' && i === 0) setBots(botChoice - 1);
+	if (e.key === 'ArrowRight' && i === 0) setBots(botChoice + 1);
+	if (e.key === 'Enter' && i >= 0) items[i].click();
+});
+
+function playerName(): string {
+	const n = nameInput.value.trim().replace(/[^\p{L}\p{N} _.'-]/gu, '').slice(0, 16) || 'Wanderer';
+	localStorage.setItem('hl-name', n);
+	return n;
+}
+
+async function ensureSocket(): Promise<void> {
+	if (net.status === 'open') return;
+	await net.connect();
+}
+
+function titleError(msg: string): void { $('title-error').textContent = msg; }
+
+$('play-solo').onclick = async () => {
+	audio.start();
+	try {
+		await ensureSocket();
+		net.send({ t: 'create', name: playerName(), bots: botChoice, solo: true });
+	} catch { titleError('Could not reach the server. Try again in a moment.'); }
+};
+$('host').onclick = async () => {
+	audio.start();
+	try {
+		await ensureSocket();
+		net.send({ t: 'create', name: playerName(), bots: 0, solo: false });
+	} catch { titleError('Could not reach the server. Try again in a moment.'); }
+};
+$('join').onclick = async () => {
+	audio.start();
+	const c = codeInput.value.trim().toUpperCase();
+	if (!/^[A-Z]{4}$/.test(c)) { titleError('Codes are four letters.'); return; }
+	try {
+		await ensureSocket();
+		net.send({ t: 'join', code: c, name: playerName(), token: sessionStorage.getItem(`hl-token-${c}`) ?? undefined });
+	} catch { titleError('Could not reach the server. Try again in a moment.'); }
+};
+codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('join').click(); });
+
+$('ready').onclick = () => {
+	const btn = $<HTMLButtonElement>('ready');
+	const ready = btn.dataset.ready !== '1';
+	btn.dataset.ready = ready ? '1' : '0';
+	btn.textContent = ready ? 'Waiting for others' : "I'm ready";
+	net.send({ t: 'ready', ready });
+};
+$('copy-link').onclick = async () => {
+	const link = `${location.origin}/?c=${code}`;
+	try { await navigator.clipboard.writeText(link); $('copy-link').textContent = 'Copied'; } catch { $('copy-link').textContent = link; }
+	setTimeout(() => { $('copy-link').textContent = 'Copy invite link'; }, 2000);
+};
+$('rematch').onclick = () => net.send({ t: 'rematch' });
+$('leave').onclick = () => { net.close(); sessionStorage.removeItem(`hl-token-${code}`); location.href = '/'; };
+
+async function loadHistory(): Promise<void> {
+	try {
+		const res = await fetch('/api/runs');
+		const data = await res.json() as { runs: { result: string; wavesSurvived: number; teamSize: number; bots: number; endedAt: string }[]; totals: { nights: number; dawns: number } | null };
+		const box = $('history');
+		box.textContent = '';
+		if (data.totals && data.totals.nights > 0) {
+			const head = document.createElement('div');
+			head.className = 'h-row h-head';
+			head.textContent = `${data.totals.nights} nights played · ${data.totals.dawns} saw the dawn`;
+			box.appendChild(head);
+		}
+		for (const r of data.runs.slice(0, 5)) {
+			const row = document.createElement('div');
+			row.className = 'h-row';
+			const a = document.createElement('span');
+			a.textContent = `${r.teamSize - r.bots} ${r.teamSize - r.bots === 1 ? 'player' : 'players'}${r.bots ? ` + ${r.bots} bot${r.bots > 1 ? 's' : ''}` : ''}`;
+			const b = document.createElement('span');
+			b.textContent = r.result === 'won' ? 'saw the dawn' : `fell in wave ${r.wavesSurvived + 1}`;
+			if (r.result === 'won') b.className = 'won';
+			row.append(a, b);
+			box.appendChild(row);
+		}
+	} catch { /* history is decoration; ignore */ }
+}
+void loadHistory();
+
+// ------------------------------------------------------------ network
+
+net.onStatus = (s) => {
+	if (s === 'closed' && (screen === 'game' || screen === 'lobby') && !reconnecting) void reconnect();
+};
+
+async function reconnect(): Promise<void> {
+	reconnecting = true;
+	const started = Date.now();
+	while (Date.now() - started < 30_000) {
+		$('net').textContent = 'Connection lost. Reconnecting...';
+		try {
+			await net.connect();
+			net.send({ t: 'join', code, name: playerName(), token });
+			reconnecting = false;
+			$('net').textContent = '';
+			return;
+		} catch {
+			await new Promise((r) => setTimeout(r, 1500));
+		}
+	}
+	reconnecting = false;
+	$('net').textContent = 'Could not reconnect.';
+	setTimeout(() => { location.href = '/'; }, 2500);
+}
+
+net.onMessage = (msg: ServerMsg) => {
+	switch (msg.t) {
+		case 'welcome':
+			myId = msg.playerId;
+			code = msg.code;
+			solo = msg.solo;
+			if (msg.token) { token = msg.token; sessionStorage.setItem(`hl-token-${code}`, token); }
+			history.replaceState(null, '', `/?c=${code}`);
+			if (!solo && screen === 'title') show('lobby');
+			break;
+		case 'lobby': renderLobby(msg); break;
+		case 'started':
+			world = buildWorld(msg.seed);
+			renderer.setWorld(world);
+			predictor = new Predictor(world);
+			interp.clear();
+			snap = null;
+			marks.length = 0;
+			pulses.length = 0;
+			fedOnce = false;
+			pickedOnce = false;
+			show('game');
+			break;
+		case 'snapshot': onSnapshot(msg); break;
+		case 'event': onEvent(msg.e); break;
+		case 'director':
+			banner(`"${msg.reason}"`, `${modName(msg.modifier)}  ·  the storm reads you as ${msg.mood}`, 6500, true);
+			break;
+		case 'ended': showEnd(msg); break;
+		case 'error':
+			if (screen === 'title') titleError(msg.message);
+			else toast(msg.message);
+			if (msg.code === 'no_room' && screen !== 'title') setTimeout(() => { location.href = '/'; }, 2000);
+			break;
+	}
+};
+
+function renderLobby(msg: Extract<ServerMsg, { t: 'lobby' }>): void {
+	code = msg.code;
+	order = msg.players.map((p) => p.id);
+	$('lobby-code').textContent = msg.code;
+	const ul = $('lobby-players');
+	ul.textContent = '';
+	for (const p of msg.players) {
+		const li = document.createElement('li');
+		const who = document.createElement('span');
+		who.className = 'who';
+		const sw = document.createElement('i');
+		sw.className = 'swatch';
+		sw.style.background = PLAYER_COLORS[order.indexOf(p.id) % 4];
+		const n = document.createElement('span');
+		n.textContent = p.id === myId ? `${p.n} (you)` : p.n;
+		who.append(sw, n);
+		const st = document.createElement('span');
+		st.className = `state ${p.ready ? 'ready' : ''}`;
+		st.textContent = p.b ? 'bot' : !p.on ? 'reconnecting' : p.ready ? 'ready' : 'warming up';
+		li.append(who, st);
+		ul.appendChild(li);
+	}
+	lobbyBots = msg.bots;
+	$('lobby-bots-value').textContent = String(msg.bots);
+	$('lobby-bots').classList.toggle('hidden', msg.hostId !== myId);
+	if (screen === 'end' && !solo) show('lobby');
+}
+
+function onSnapshot(s: Snapshot): void {
+	snap = s;
+	interp.push(s);
+	for (const p of s.players) if (!order.includes(p.id)) order.push(p.id);
+	const me = s.players.find((p) => p.id === myId);
+	if (me && predictor) predictor.reconcile(s, me);
+	audio.fuel = s.fuel;
+	audio.wind = s.phase === 'wave' ? 0.25 + s.wave * 0.12 + (s.gust === 'active' ? 0.4 : s.gust === 'warning' ? 0.2 : 0) : 0.15;
+}
+
+function nameOf(id: string): string { return snap?.players.find((p) => p.id === id)?.n ?? 'Someone'; }
+const colorOf = (id: string) => PLAYER_COLORS[Math.max(0, order.indexOf(id)) % 4];
+
+function onEvent(e: ServerEvent): void {
+	const now = performance.now();
+	switch (e.kind) {
+		case 'pickup': if (e.by === myId) { audio.pickup(); pickedOnce = true; } break;
+		case 'feed':
+			feedFlash = e.item === 'coal' ? 1 : 0.6;
+			audio.feed(e.item === 'coal');
+			if (e.by === myId) fedOnce = true;
+			if (e.item === 'coal') toast(`${nameOf(e.by)} fed the fire coal (+${e.amount})`);
+			break;
+		case 'downed':
+			audio.downed();
+			toast(e.who === myId ? 'You collapsed in the snow' : `${nameOf(e.who)} is down! Drag them into the light`, 'bad');
+			break;
+		case 'revived':
+			audio.revived();
+			if (e.by) toast(`${nameOf(e.by)} saved ${nameOf(e.who)}`, 'good');
+			break;
+		case 'lost': toast(e.who === myId ? 'You are a spirit until the lull' : `${nameOf(e.who)} was lost to the storm`, 'bad'); break;
+		case 'pulse': pulses.push({ x: e.x, y: e.y, angle: e.angle, at: now }); audio.bell(); break;
+		case 'mark': marks.push({ x: e.x, y: e.y, kind: e.mark, color: colorOf(e.who), until: now + CONFIG.mark.life * 1000 }); audio.mark(); break;
+		case 'gustWarning': audio.gustWarning(); serverPrompt = { text: 'The wind is rising. A whiteout is coming.', until: now + 3000 }; break;
+		case 'sled': toast('A supply sled was spotted out in the snow.'); break;
+		case 'sledOpen': toast('The sled is open: two coal inside.'); break;
+		case 'lantern': audio.pickup(); break;
+		case 'prompt': serverPrompt = { text: e.text, until: now + 4000 }; break;
+		case 'phase':
+			audio.phase();
+			if (e.phase === 'wave') banner(`Wave ${e.wave}`, e.wave === 5 ? 'the last and longest night' : `${CONFIG.phases.waves[e.wave - 1].duration} seconds of storm`, 3000);
+			break;
+	}
+}
+
+// ------------------------------------------------------------ input
+
+const keys = new Set<string>();
+let pingOpen = false;
+
+addEventListener('keydown', (e) => {
+	if (screen !== 'game' || (e.target as HTMLElement).tagName === 'INPUT') return;
+	const k = e.key.toLowerCase();
+	if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'e'].includes(k)) e.preventDefault();
+	if (e.repeat) { keys.add(k); return; }
+	keys.add(k);
+	if (pingOpen && ['1', '2', '3'].includes(k)) {
+		net.send({ t: 'mark', kind: (['coal', 'help', 'back'] as MarkKind[])[Number(k) - 1] });
+		togglePing(false);
+		return;
+	}
+	if (k === 'q') { togglePing(!pingOpen); return; }
+	if (k === 'escape') { togglePing(false); return; }
+	if (k === '1' || k === '2') net.send({ t: e.shiftKey ? 'drop' : 'use', slot: (Number(k) - 1) as 0 | 1 });
+	if (k === '!') net.send({ t: 'drop', slot: 0 });
+	if (k === '@') net.send({ t: 'drop', slot: 1 });
+	if (k === 'm') audio.setMuted(!audio.muted);
+	if (k === ' ') firePulse();
+});
+addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => keys.clear());
+addEventListener('mousemove', (e) => { mouse = { x: e.clientX, y: e.clientY }; });
+canvas.addEventListener('mousedown', (e) => { if (screen === 'game' && e.button === 0 && meInCabin()) firePulse(); });
+
+function togglePing(open: boolean): void {
+	pingOpen = open;
+	$('ping-menu').classList.toggle('hidden', !open);
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('#ping-menu button')) {
+	b.onclick = () => { net.send({ t: 'mark', kind: b.dataset.mark as MarkKind }); togglePing(false); };
+}
+
+function firePulse(): void {
+	if (!meInCabin()) { toast('The Hearth Pulse can only be fired from inside the cabin.'); return; }
+	if (snap && snap.pulseCd > 0) { toast(`Pulse ready in ${snap.pulseCd}s`); return; }
+	net.send({ t: 'pulse', angle: renderer.screenToWorldAngle(mouse.x, mouse.y) });
+}
+
+function meInCabin(): boolean {
+	return !!(world && predictor && insideCabin(world, predictor.me.x, predictor.me.y));
+}
+
+function sampleInput(): { dx: number; dy: number; act: boolean } {
+	let dx = 0;
+	let dy = 0;
+	if (keys.has('w') || keys.has('arrowup')) dy -= 1;
+	if (keys.has('s') || keys.has('arrowdown')) dy += 1;
+	if (keys.has('a') || keys.has('arrowleft')) dx -= 1;
+	if (keys.has('d') || keys.has('arrowright')) dx += 1;
+	const len = Math.hypot(dx, dy);
+	if (len > 0) { dx /= len; dy /= len; }
+	return { dx, dy, act: keys.has('e') };
+}
+
+// ------------------------------------------------------------ screens & HUD
+
+function show(next: typeof screen): void {
+	screen = next;
+	$('title').classList.toggle('hidden', next !== 'title');
+	$('lobby').classList.toggle('hidden', next !== 'lobby');
+	$('hud').classList.toggle('hidden', next !== 'game' && next !== 'end');
+	$('end').classList.toggle('hidden', next !== 'end');
+	if (next === 'lobby') { const b = $<HTMLButtonElement>('ready'); b.dataset.ready = '0'; b.textContent = "I'm ready"; }
+}
+
+let bannerTimer = 0;
+function banner(text: string, sub: string, ms: number, quote = false): void {
+	const el = $('banner');
+	el.textContent = text;
+	el.classList.toggle('quote', quote);
+	const small = document.createElement('small');
+	small.textContent = sub;
+	el.appendChild(small);
+	el.classList.add('show');
+	clearTimeout(bannerTimer);
+	bannerTimer = window.setTimeout(() => el.classList.remove('show'), ms);
+}
+
+function toast(text: string, tone: '' | 'bad' | 'good' = ''): void {
+	const el = document.createElement('div');
+	el.className = `toast ${tone}`;
+	el.textContent = text;
+	$('toasts').appendChild(el);
+	setTimeout(() => el.remove(), 4000);
+	while ($('toasts').childElementCount > 5) $('toasts').firstElementChild?.remove();
+}
+
+const ITEM_NAMES: Record<ItemKind, string> = { wood: 'wood', coal: 'coal', oil: 'lantern oil', flare: 'flare' };
+const slotCanvases = [0, 1].map((i) => $(`slot${i}`).querySelector('canvas')!);
+let lastSlots = '';
+
+function makeSegs(el: HTMLElement, n: number): HTMLElement[] {
+	el.textContent = '';
+	return Array.from({ length: n }, () => { const i = document.createElement('i'); el.appendChild(i); return i; });
+}
+const fuelSegs = makeSegs($('fuel-segs'), 10);
+const warmthSegs = makeSegs($('warmth-segs'), 10);
+const pips = makeSegs($('pips'), 5);
+
+function fillSegs(segs: HTMLElement[], value: number): void {
+	const per = 100 / segs.length;
+	segs.forEach((seg, i) => {
+		const f = Math.max(0, Math.min(1, (value - i * per) / per));
+		seg.className = f >= 1 ? 'on' : f > 0.05 ? 'part' : '';
+		if (f > 0.05 && f < 1) seg.style.setProperty('--p', `${Math.round(f * 100)}%`);
+	});
+}
+
+function updateHud(me: PlayerView | null): void {
+	if (!snap) return;
+	const s = snap;
+	$('phase-label').textContent = s.phase === 'prep' ? 'Gather before the storm' : s.phase === 'wave' ? `Wave ${s.wave} of 5` : s.phase === 'lull' ? 'The lull' : s.phase === 'won' ? 'Dawn' : 'The fire is out';
+	const t = Math.ceil(s.timeLeft);
+	const timer = $('timer');
+	timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+	timer.parentElement!.classList.toggle('urgent', s.phase === 'wave' && s.wave === 5 && t <= 10);
+	pips.forEach((p, i) => { p.className = i + 1 < s.wave || (i + 1 === s.wave && s.phase !== 'wave') ? 'done' : i + 1 === s.wave ? 'now' : ''; });
+	fillSegs(fuelSegs, s.fuel);
+	$('fuel-segs').classList.toggle('low', s.fuel < 20);
+	$('fuel-num').textContent = String(Math.round(s.fuel));
+	if (me) {
+		fillSegs(warmthSegs, me.s === 'ok' ? me.w : 0);
+		$('warmth-segs').classList.toggle('low', me.w < 25 && me.s === 'ok');
+		$('warmth-num').textContent = me.s === 'ok' ? String(me.w) : me.s === 'downed' ? '0' : '-';
+		const slotsKey = me.sl.join(',');
+		if (slotsKey !== lastSlots) {
+			lastSlots = slotsKey;
+			me.sl.forEach((k, i) => {
+				const c = slotCanvases[i].getContext('2d')!;
+				c.clearRect(0, 0, 88, 88);
+				if (k) { c.save(); c.scale(2.6, 2.6); drawItem(c, k, 17, 17, 0); c.restore(); }
+				const slot = $(`slot${i}`);
+				slot.classList.toggle('empty', !k);
+				slot.title = k ? ITEM_NAMES[k] : 'empty';
+			});
+		}
+	}
+	$('pulse-state').textContent = s.pulseCd > 0 ? `Pulse in ${s.pulseCd}s` : '';
+	$('modifier').textContent = s.modifier && s.modifier !== 'steady_storm' ? modName(s.modifier) : s.selfRevive ? 'One second wind left' : '';
+	renderTeam(s);
+	renderActions(me);
+	const prompt = promptText(me);
+	const bubble = $('prompt');
+	bubble.textContent = prompt;
+	bubble.classList.toggle('warn', /freezing|dying|down\b/i.test(prompt));
+}
+
+let lastTeam = '';
+function renderTeam(s: Snapshot): void {
+	const others = s.players.filter((p) => p.id !== myId);
+	const key = others.map((p) => `${p.id}${p.s}${Math.ceil(p.w / 10)}${p.dt}${p.on}`).join('|');
+	if (key === lastTeam) return;
+	lastTeam = key;
+	const team = $('team');
+	team.textContent = '';
+	for (const p of others) {
+		const li = document.createElement('li');
+		li.className = p.s;
+		const sw = document.createElement('i');
+		sw.className = 'swatch';
+		sw.style.background = colorOf(p.id);
+		const n = document.createElement('span');
+		n.className = 'name';
+		n.textContent = p.n + (p.on ? '' : ' (away)');
+		li.append(sw, n);
+		if (p.s === 'ok') {
+			const segs = document.createElement('span');
+			segs.className = 'mini-segs';
+			for (let i = 0; i < 10; i++) { const d = document.createElement('i'); if (p.w > i * 10 + 2) d.className = 'on'; segs.appendChild(d); }
+			li.appendChild(segs);
+		} else {
+			const st = document.createElement('span');
+			st.textContent = p.s === 'downed' ? `down ${p.dt}s` : 'spirit';
+			li.appendChild(st);
+		}
+		team.appendChild(li);
+	}
+}
+
+let lastActions = '';
+function renderActions(me: PlayerView | null): void {
+	const list: { key: string; label: string; hot?: boolean }[] = [];
+	if (me && snap && world && me.s === 'ok') {
+		const near = (x: number, y: number, r: number) => Math.hypot(x - me.x, y - me.y) < r;
+		const hasFuel = me.sl.some((k) => k === 'wood' || k === 'coal');
+		const downed = snap.players.find((p) => p.s === 'downed' && p.id !== me.id && near(p.x, p.y, CONFIG.interactRange * 1.5));
+		const item = me.sl.includes(null) ? snap.items.find((it) => near(it.x, it.y, CONFIG.interactRange)) : undefined;
+		if (me.d) list.push({ key: 'E', label: 'Let go', hot: true });
+		else if (downed) list.push({ key: 'E', label: `Drag ${downed.n}`, hot: true });
+		else if (snap.sled && !snap.sled.open && near(snap.sled.x, snap.sled.y, CONFIG.sled.openRadius)) list.push({ key: 'E', label: 'Pry open sled', hot: true });
+		else if (hasFuel && near(world.hearth.x, world.hearth.y, CONFIG.hearthFeedRange)) list.push({ key: 'E', label: 'Feed the fire', hot: true });
+		else if (item) list.push({ key: 'E', label: `Pick up ${ITEM_NAMES[item.k]}`, hot: true });
+		me.sl.forEach((k, i) => {
+			if (k === 'oil' && !insideCabin(world!, me.x, me.y)) list.push({ key: String(i + 1), label: 'Place lantern' });
+			if (k === 'flare' && downed) list.push({ key: String(i + 1), label: 'Light flare', hot: true });
+		});
+		if (insideCabin(world, me.x, me.y) && snap.pulseCd === 0) list.push({ key: 'Space', label: 'Hearth pulse' });
+	}
+	if (list.length < 3) list.push({ key: 'Q', label: 'Ping' });
+	const key = JSON.stringify(list);
+	if (key === lastActions) return;
+	lastActions = key;
+	const box = $('actions');
+	box.textContent = '';
+	for (const a of list.slice(0, 3)) {
+		const row = document.createElement('div');
+		row.className = `action${a.hot ? ' hot' : ''}`;
+		const hex = document.createElement('i');
+		hex.className = `hex${a.key.length > 1 ? ' wide' : ''}`;
+		hex.textContent = a.key;
+		const label = document.createElement('span');
+		label.textContent = a.label;
+		row.append(hex, label);
+		box.appendChild(row);
+	}
+}
+
+function promptText(me: PlayerView | null): string {
+	const now = performance.now();
+	if (serverPrompt && serverPrompt.until > now) return serverPrompt.text;
+	if (!snap || !me || !world) return '';
+	if (me.s === 'downed') return me.dt > 0 ? (snap.selfRevive || snap.players.length === 1 ? 'Hold on...' : `Down. A teammate must drag you into the light. ${me.dt}s`) : '';
+	if (me.s === 'spirit') return 'You are a spirit until the lull. Your light reveals fuel for the team.';
+	const nearHearth = Math.hypot(me.x - world.hearth.x, me.y - world.hearth.y) < CONFIG.hearthFeedRange;
+	const hasFuel = me.sl.some((k) => k === 'wood' || k === 'coal');
+	const downed = snap.players.find((p) => p.s === 'downed' && p.id !== me.id && Math.hypot(p.x - me.x, p.y - me.y) < CONFIG.interactRange * 1.5);
+	if (downed && me.d) return 'Drag them into the firelight';
+	if (downed) return `${downed.n} is down. Get them into the light`;
+	if (hasFuel && nearHearth) return 'Hold E. Every log buys light';
+	if (snap.phase === 'prep') {
+		if (!pickedOnce) return 'Wood lies by the door. Walk over it and press E';
+		if (!fedOnce) return hasFuel ? 'Carry it to the hearth' : 'You can carry two things';
+		return 'Gather more before the storm. Coal burns longest but lies far out';
+	}
+	if (me.w < 30) return 'You are freezing. Get back to the light';
+	if (snap.fuel < 20 && snap.phase === 'wave') return 'The fire is dying';
+	if (snap.wave === 1 && snap.phase === 'wave' && snap.timeLeft > 42) return 'Lost in the dark? From the cabin, the Hearth Pulse lights a path';
+	return '';
+}
+
+function modName(m: string): string {
+	return { headwind_gust: 'Headwind: slower walking home', freezing_mist: 'Freezing mist: lanterns shrink', supply_sled: 'Supply sled: coal far out, needs two', steady_storm: 'Steady storm' }[m] ?? m;
+}
+
+function showEnd(msg: Extract<ServerMsg, { t: 'ended' }>): void {
+	$('end-eyebrow').textContent = msg.result === 'won' ? `${msg.wavesSurvived} waves survived` : `Wave ${msg.wavesSurvived + 1}`;
+	$('end-title').textContent = msg.result === 'won' ? 'You kept the fire through the night' : 'The cabin went dark';
+	$('end-cause').textContent = msg.cause;
+	const facts = $('end-facts');
+	facts.textContent = '';
+	const fact = (label: string, value: string) => { const d = document.createElement('span'); d.textContent = `${label} `; const b = document.createElement('b'); b.textContent = value; d.appendChild(b); facts.appendChild(d); };
+	fact('Lowest the fire got:', String(msg.lowestFuel));
+	fact('Time:', `${Math.floor(msg.duration / 60)}m ${msg.duration % 60}s`);
+	const rows = $('end-rows');
+	rows.textContent = '';
+	const maxFuel = Math.max(...msg.stats.map((s) => s.fuelCarried));
+	for (const s of msg.stats) {
+		const tr = document.createElement('tr');
+		for (const [v, best] of [[s.name + (s.bot ? ' (bot)' : ''), false], [s.fuelCarried, s.fuelCarried === maxFuel && maxFuel > 0], [s.coal, false], [s.rescues, s.rescues > 0], [s.downs, false]] as [string | number, boolean][]) {
+			const td = document.createElement('td');
+			td.textContent = String(v);
+			if (best) td.className = 'best';
+			tr.appendChild(td);
+		}
+		rows.appendChild(tr);
+	}
+	setTimeout(() => show('end'), 1800);
+}
+
+// ------------------------------------------------------------ main loop
+
+let last = performance.now();
+let acc = 0;
+const STEP = 1000 / CONFIG.tickHz;
+let pingClock = 0;
+
+function frame(now: number): void {
+	const dtMs = Math.min(100, now - last);
+	last = now;
+	const dt = dtMs / 1000;
+	if ((screen === 'game' || screen === 'end') && predictor && snap) {
+		acc += dtMs;
+		while (acc >= STEP) {
+			acc -= STEP;
+			if (screen === 'game' && snap.phase !== 'won' && snap.phase !== 'lost') {
+				const inp = sampleInput();
+				const sent = predictor.local(inp.dx, inp.dy, inp.act);
+				net.send({ t: 'input', seq: sent.seq, dx: inp.dx, dy: inp.dy, act: inp.act });
+			}
+		}
+		pingClock += dtMs;
+		if (pingClock > 2000) { pingClock = 0; net.send({ t: 'ping', ts: performance.now() }); }
+		const others = interp.players(now);
+		const meView = snap.players.find((p) => p.id === myId) ?? null;
+		const mePos = predictor.renderPos(acc / STEP, dt);
+		const players: PlayerView[] = [];
+		for (const p of others.values()) players.push(p.id === myId && meView ? { ...meView, x: mePos.x, y: mePos.y } : p);
+		for (const p of players) {
+			const prev = lastPos.get(p.id);
+			if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 0.4) facing.set(p.id, Math.atan2(p.y - prev.y, p.x - prev.x));
+			lastPos.set(p.id, { x: p.x, y: p.y });
+		}
+		feedFlash = Math.max(0, feedFlash - dt * 1.5);
+		for (let i = pulses.length - 1; i >= 0; i--) if (now - pulses[i].at > 4500) pulses.splice(i, 1);
+		for (let i = marks.length - 1; i >= 0; i--) if (marks[i].until < now) marks.splice(i, 1);
+		const inCabin = meInCabin();
+		aiming = inCabin && snap.pulseCd === 0 && screen === 'game';
+		renderer.draw({
+			now, dt, me: meView, mePos, myIndex: order.indexOf(myId), players, colorOf,
+			items: snap.items, lanterns: snap.lanterns, sled: snap.sled, fuel: snap.fuel, phase: snap.phase, wave: snap.wave,
+			gust: snap.gust, marks, pulses, inCabin, feedFlash, facing, aim: aiming ? renderer.screenToWorldAngle(mouse.x, mouse.y) : null,
+		});
+		const nearH = world ? Math.max(0, 1 - Math.hypot(mePos.x - world.hearth.x, mePos.y - world.hearth.y) / 600) : 0;
+		audio.update(dt, nearH);
+		updateHud(meView ? { ...meView, x: mePos.x, y: mePos.y } : null);
+		$('net').textContent = reconnecting ? 'Connection lost. Reconnecting...' : net.rtt ? `${Math.round(net.rtt)} ms` : '';
+	} else {
+		const h = attractWorld.hearth;
+		const wide = innerWidth > 900;
+		const orbit = { x: h.x + (wide ? 330 : 0) + Math.cos(now / 9000) * 50, y: h.y + (wide ? 20 : 260) + Math.sin(now / 9000) * 40 };
+		renderer.draw({ now, dt, me: null, mePos: orbit, myIndex: 0, players: [], colorOf, items: attractItems, lanterns: [], sled: null, fuel: 72, phase: 'wave', wave: 2, gust: 'none', marks: [], pulses: [], inCabin: false, feedFlash: 0, facing, aim: null });
+		audio.update(dt, 1);
+	}
+	requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+(window as unknown as { __hl: unknown }).__hl = { get snap() { return snap; }, get myId() { return myId; }, dev: (cmd: 'skip' | 'fuel' | 'cold' | 'gust' | 'down' | 'tp', value?: number) => net.send({ t: 'dev', cmd, value }) };

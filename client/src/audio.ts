@@ -113,6 +113,12 @@ export class Audio {
 		o.stop(t + dur + 0.05);
 	}
 
+	chirp(): void {
+		this.tone(740, .12, .09, 'sine');
+		this.tone(988, .18, .08, 'sine', .1);
+		this.tone(880, .22, .05, 'sine', .22);
+	}
+
 	distress(): void {
 		for (const delay of [0, .32]) {
 			this.tone(784, .7, .14, 'sine', delay);

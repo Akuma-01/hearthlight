@@ -1,3 +1,4 @@
+import { paintFox } from './fox';
 import { mulberry32 } from '../../shared/src/rng';
 
 type Brush = CanvasRenderingContext2D;
@@ -133,7 +134,7 @@ function lodge(c: Brush, t: number, storm: boolean): void {
 
 // The ending is a separate tableau. Match positions and inventory stay authoritative.
 export function paintDawn(c: Brush, w: number, h: number, time: number, trees: HTMLCanvasElement[],
-	count: number, explorer: (i: number, facing: number, step: number) => void, storm = false): void {
+	count: number, explorer: (i: number, facing: number, step: number) => void, storm = false, rescued = false): void {
 	const t = Math.min(time, 9);
 	const day = storm ? 0 : unit((t - .5) / 5);
 	const rand = mulberry32(126);
@@ -181,6 +182,13 @@ export function paintDawn(c: Brush, w: number, h: number, time: number, trees: H
 		c.translate(side * (37 + Math.floor(i / 2) * 35 + travel * travel * 110), -4 - (i < 2 ? 6 : 0));
 		c.fillStyle = '#2a274a65'; c.beginPath(); c.ellipse(0, 0, 17, 4, 0, 0, tau); c.fill();
 		explorer(i, Math.PI / 2 + side * .65, Math.sin(t * 15) * travel);
+		c.restore();
+	}
+	if (rescued) {
+		c.save();
+		c.translate(count === 4 ? 110 : 74, 9);
+		c.scale(.93, .93);
+		paintFox(c, t, 'following', false);
 		c.restore();
 	}
 	if (storm) paintLantern(c);

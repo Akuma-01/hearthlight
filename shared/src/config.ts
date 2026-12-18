@@ -50,6 +50,8 @@ export const CONFIG = {
 	pulse: { cooldown: 20, cost: 5, speed: 900, range: 1500 },
 	home: { callSeconds: 10, trailSeconds: 12, radius: 34, spacing: 22, maxPoints: 112 },
 	rackSize: 4,
+	share: { warmth: 20, minimum: 40, cold: 50, range: 52 },
+	pip: { distance: 330, followGap: 34, digSeconds: 2, cacheRange: 50, firstCache: 500, extraDistance: 80 },
 	mark: { life: 5, cooldown: 2 },
 
 	items: {

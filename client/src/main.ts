@@ -1,6 +1,6 @@
 import { CONFIG, type ItemKind, type MarkKind } from '../../shared/src/config';
 import type { PlayerView, ServerEvent, ServerMsg, Snapshot } from '../../shared/src/protocol';
-import { buildWorld, insideCabin, type World } from '../../shared/src/world';
+import { buildWorld, insideCabin, withinReach, type World } from '../../shared/src/world';
 import { setupPostcard } from './postcard';
 import { journal } from './journal';
 import { Audio } from './audio';
@@ -326,6 +326,10 @@ function onSnapshot(s: Snapshot): void {
 		if (s.home?.kind === 'call') audio.distress();
 		if (s.home?.kind === 'trail') audio.bell();
 	}
+	if (s.fox?.state === 'home' && s.fox.cache && snap?.fox?.state === 'home' && !snap.fox.cache) {
+		toast('Pip found more coal · Follow the paw mark', 'good');
+		audio.chirp();
+	}
 	snap = s;
 	interp.push(s);
 	for (const p of s.players) if (!order.includes(p.id)) order.push(p.id);
@@ -360,6 +364,21 @@ function onEvent(e: ServerEvent): void {
 			toast(e.by ? `${nameOf(e.by)} saved ${nameOf(e.who)}` : `${nameOf(e.who)} is back on their feet`, 'good');
 			break;
 		case 'lost': toast(e.who === myId ? 'You are a spirit until the lull' : `${nameOf(e.who)} was lost to the storm`, 'bad'); break;
+		case 'warm': {
+			const giver = e.by === myId ? 'You' : nameOf(e.by);
+			const other = e.to === myId ? 'you' : e.to === 'pip' ? 'Pip' : nameOf(e.to);
+			toast(`${giver} shared ${CONFIG.share.warmth} warmth with ${other}`, 'good');
+			audio.chirp();
+			break;
+		}
+		case 'foxHome':
+			audio.homecoming();
+			toast('Pip is safe! Follow the paw mark to buried coal.', 'good');
+			break;
+		case 'dug':
+			audio.pickup();
+			toast(e.by === myId ? 'You dug up coal · Take it to the fire' : `${nameOf(e.by)} dug up coal`, 'good');
+			break;
 		case 'homecoming':
 			audio.homecoming();
 			toast(`${e.by === myId ? 'You' : nameOf(e.by)} guided ${e.who === myId ? 'you' : nameOf(e.who)} home`, 'good');
@@ -394,6 +413,12 @@ addEventListener('keydown', (e) => {
 	if (e.repeat) { keys.add(k); return; }
 	keys.add(k);
 	if (k === 'e') actPressed = true;
+	if (k === 'f' && snap && predictor) {
+		const me = snap.players.find(p => p.id === myId);
+		const action = me && fieldAction({ ...me, x: predictor.me.x, y: predictor.me.y });
+		if (action?.giveTo) net.send({ t: 'warm', to: action.giveTo });
+		else if (action?.blocked) toast(action.label);
+	}
 	if (pingOpen && ['1', '2', '3'].includes(k)) {
 		net.send({ t: 'mark', kind: (['coal', 'help', 'back'] as MarkKind[])[Number(k) - 1] });
 		togglePing(false);
@@ -569,8 +594,9 @@ function updateHud(me: PlayerView | null): void {
 	$('rack').textContent = s.rack ? `Fuel rack · ${s.rack.length}/${CONFIG.rackSize} · ${s.rack[0]} next` : '';
 	updateHome(s);
 	renderTeam(s);
-	renderActions(me);
-	const prompt = promptText(me);
+	const action = me ? fieldAction(me) : undefined;
+	renderActions(me, action);
+	const prompt = promptText(me, action);
 	const bubble = $('prompt');
 	if (bubble.textContent !== prompt) bubble.textContent = prompt;
 	bubble.classList.toggle('warn', /freezing|dying|relight|down\b/i.test(prompt));
@@ -609,7 +635,26 @@ function renderTeam(s: Snapshot): void {
 }
 
 let lastActions = '';
-function renderActions(me: PlayerView | null): void {
+type FieldAction = { label: string; giveTo?: string; blocked?: boolean };
+
+function fieldAction(me: PlayerView): FieldAction | undefined {
+	if (!world || !snap || me.s !== 'ok' || me.d) return;
+	const fox = snap.fox;
+	const cache = fox?.state === 'home' && fox.cache;
+	if (cache && withinReach(world, me, cache, CONFIG.pip.cacheRange)) {
+		if (!me.sl.includes(null)) return { label: 'Free a slot for coal', blocked: true };
+		return { label: keys.has('f') ? 'Keep digging' : cache.helpers.length ? 'Hold to help dig' : 'Hold to dig up coal' };
+	}
+	const { cold, minimum, warmth, range } = CONFIG.share;
+	const pip = fox?.state === 'lost' && withinReach(world, me, fox, range);
+	const friend = !pip && closest(me, snap.players.filter(p => p.id !== me.id && p.s === 'ok' && p.on
+		&& p.w <= cold && p.w < me.w && withinReach(world!, me, p, range)));
+	if (!pip && !friend) return;
+	if (me.w < minimum) return { label: `Need ${minimum} warmth to share`, blocked: true };
+	return { label: `Warm ${friend ? friend.n : 'Pip'} (−${warmth})`, giveTo: friend ? friend.id : 'pip' };
+}
+
+function renderActions(me: PlayerView | null, action?: FieldAction): void {
 	const list: { key: string; label: string; hot?: boolean }[] = [];
 	if (me && snap && world && me.s === 'ok') {
 		const near = (x: number, y: number, r: number) => Math.hypot(x - me.x, y - me.y) < r;
@@ -625,6 +670,7 @@ function renderActions(me: PlayerView | null): void {
 		else if (snap.rack && snap.fuel < CONFIG.hearth.max && near(world.hearth.x, world.hearth.y, CONFIG.hearthFeedRange)) {
 			list.push({ key: 'E', label: 'Feed from rack', hot: true });
 		}
+		if (action && !action.blocked) list.unshift({ key: 'F', label: action.label, hot: true });
 		if (snap.canRing) list.push({ key: 'Space', label: 'Ring bell', hot: true });
 		me.sl.forEach((k, i) => {
 			if (k === 'oil' && !insideCabin(world!, me.x, me.y)) list.push({ key: String(i + 1), label: 'Place lantern' });
@@ -667,7 +713,7 @@ function tutorialTarget(me: PlayerView | null): Point | undefined {
 	if (me.sl.includes(null)) return closest(me, snap.items.filter(i => i.k === 'wood' || i.k === 'coal'));
 }
 
-function promptText(me: PlayerView | null): string {
+function promptText(me: PlayerView | null, action?: FieldAction): string {
 	if (!snap || !me || !world || snap.phase === 'won' || snap.phase === 'lost') return '';
 	if (me.s === 'downed') {
 		if (me.c) return 'Second wind · Getting back up';
@@ -682,6 +728,15 @@ function promptText(me: PlayerView | null): string {
 		? 'Stay in the light until they recover' : 'Pull your teammate into the hearth or lantern light';
 	const downed = closest(me, snap.players.filter(p => p.s === 'downed' && !p.draggedBy), CONFIG.interactRange);
 	if (downed) return downed.reviveProgress ? `${downed.n} is warming up` : `${downed.n} is down · Press E to drag them into the light`;
+	const fox = snap.fox;
+	if (action?.blocked) return action.label;
+	if (action?.giveTo === 'pip') return 'Press F to share warmth with Pip and lead the fox home';
+	if (action && !action.giveTo) {
+		if (fox?.state === 'home' && fox.cache && fox.cache.helpers.length > 1 && fox.cache.helpers.includes(me.id)) return 'Digging together · Keep holding F';
+		return snap.players.some(p => !p.b && p.id !== me.id && p.on)
+			? 'Hold F to dig · Friends can help you dig faster' : `Hold F for ${CONFIG.pip.digSeconds} seconds to uncover the coal`;
+	}
+	if (fox?.state === 'following' && fox.leader === myId && !snap.home && me.w >= 30) return 'Pip is following you · Return to the cabin fire';
 	if (hasFuel && nearHearth) return snap.fuel >= 100 ? 'Hearth full · Save your fuel' : 'Hold E to feed the hearth';
 	if (snap.home?.runner === myId && snap.home.kind === 'trail') return '';
 	if (snap.canRing && (me.w < 40 || snap.gust !== 'none')) return 'Press Space to call for a trail home';
@@ -698,6 +753,8 @@ function promptText(me: PlayerView | null): string {
 		if (tutorialTarget(me)) return 'Move with WASD · Press E by the marked fuel';
 		return fedOnce ? 'Stock up before the storm · Coal burns longest' : 'Explore with WASD · Press E beside wood or coal';
 	}
+	if (snap.wave === 1 && fox?.state === 'lost' && snap.phase === 'wave' && snap.timeLeft > 45)
+		return 'A fox is shivering outside · Find Pip and share warmth with F';
 	if (snap.wave === 1 && snap.phase === 'wave' && snap.timeLeft > 42 && snap.players.some(p => p.b)) return 'Your crew stocks the rack · You tend the fire';
 	if (snap.gust === 'active' && meInCabin() && !snap.pulseCd) return 'Aim and press Space to light a path through the storm';
 	return '';
@@ -762,7 +819,7 @@ function frame(now: number): void {
 	last = now;
 	const dt = dtMs / 1000;
 	if (dawnStart && snap?.phase === 'won' && (screen === 'dawn' || screen === 'end')) {
-		renderer.drawDawn((now - dawnStart) / 1000, snap.players, colorOf);
+		renderer.drawDawn((now - dawnStart) / 1000, snap.players, colorOf, snap.fox?.state === 'home');
 		audio.update(dt, 1);
 	} else if ((screen === 'game' || screen === 'end') && predictor && snap) {
 		acc += dtMs;
@@ -771,7 +828,7 @@ function frame(now: number): void {
 			if (screen === 'game' && reconnectDeadline === null && snap.phase !== 'won' && snap.phase !== 'lost') {
 				const inp = sampleInput();
 				const sent = predictor.local(inp.dx, inp.dy, inp.act);
-				net.send({ t: 'input', seq: sent.seq, dx: inp.dx, dy: inp.dy, act: inp.act });
+				net.send({ t: 'input', seq: sent.seq, dx: inp.dx, dy: inp.dy, act: inp.act, dig: keys.has('f') || undefined });
 			}
 		}
 		pingClock += dtMs;
@@ -795,7 +852,7 @@ function frame(now: number): void {
 		aiming = !snap.home && meView?.s === 'ok' && inCabin && snap.pulseCd === 0 && snap.fuel > CONFIG.pulse.cost && screen === 'game';
 		const local = players.find(p => p.id === myId) ?? null;
 		renderer.draw({
-			target: tutorialTarget(local), home: snap.home, rack: snap.rack,
+			target: tutorialTarget(local), home: snap.home, rack: snap.rack, fox: snap.fox,
 			now, dt, me: meView, mePos, strides, players, colorOf,
 			items: snap.items, lanterns: snap.lanterns, sled: snap.sled, fuel: snap.fuel, phase: snap.phase, wave: snap.wave, wavesSurvived: snap.wavesSurvived,
 			gust: snap.gust, marks, pulses, inCabin, feedFlash, facing, aim: aiming ? renderer.screenToWorldAngle(mouse.x, mouse.y) : null,

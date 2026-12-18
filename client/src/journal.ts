@@ -4,6 +4,9 @@ type Recap = Extract<ServerMsg, { t: 'ended' }>;
 
 function priority(m: NightMoment): number {
 	switch (m.kind) {
+		case 'fox': return 9;
+		case 'shared': return 7;
+		case 'dig': return 6;
 		case 'relight': return 10;
 		case 'rescue': return 9;
 		case 'guide': return 8;
@@ -21,6 +24,9 @@ export function journal(recap: Recap, me: string): { at: number; text: string }[
 	function describe(m: NightMoment): string {
 		const who = name(m.by, true);
 		switch (m.kind) {
+			case 'fox': return `${who} led Pip out of the snow and into the cabin.`;
+			case 'shared': return `${who} shared warmth with ${name(m.who)}.`;
+			case 'dig': return `${who} dug up coal where Pip marked the snow.`;
 			case 'guide': return `${who} answered the bell and lit the way home for ${name(m.who)}.`;
 			case 'rescue': return `${who} got ${name(m.who)} back on ${m.who === me ? 'your' : 'their'} feet.`;
 			case 'relight': return `${who} rekindled the fire with ${m.secondsLeft}s to spare.`;

@@ -37,6 +37,17 @@ function recap(moments: NightMoment[]): Extract<ServerMsg, { t: 'ended' }> {
 }
 
 describe('cabin journal', () => {
+	it('adds Pip to the postcard only after the rescue and keeps shared warmth anonymous', () => {
+		const match = recap([{ at: 12, kind: 'shared', by: 'keeper', who: 'runner' }]);
+		const first = cardText(match, 'runner', false);
+		expect(first.rescued).toBe(false);
+		expect(first.entries[0].text).toBe('A teammate shared warmth with you.');
+		match.moments.push({ at: 56, kind: 'fox', by: 'keeper' });
+		const signed = cardText(match, 'runner', true);
+		expect(signed.rescued).toBe(true);
+		expect(signed.entries[1].text).toBe('Rowan led Pip out of the snow and into the cabin.');
+	});
+
 	it('tells the same rescue from both seats and remembers the closest relight', () => {
 		const log = new NightLog();
 		log.record({ at: 20, by: 'runner', kind: 'relight', secondsLeft: 3 });

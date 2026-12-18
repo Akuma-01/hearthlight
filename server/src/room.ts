@@ -100,9 +100,10 @@ export class Room {
 				this.botCount = Math.max(0, Math.min(msg.count, CONFIG.maxPlayers - this.seats.size));
 				this.broadcastLobby();
 				return;
-			case 'input': g?.queueInput(seatId, { seq: msg.seq, dx: msg.dx, dy: msg.dy, act: msg.act }); return;
+			case 'input': g?.queueInput(seatId, { seq: msg.seq, dx: msg.dx, dy: msg.dy, act: msg.act, dig: msg.dig }); return;
 			case 'use': g?.use(seatId, msg.slot); return;
 			case 'drop': g?.drop(seatId, msg.slot); return;
+			case 'warm': g?.shareWarmth(seatId, msg.to); return;
 			case 'bell': g?.ring(seatId); return;
 			case 'guide': g?.guide(seatId, msg.call); return;
 			case 'pulse': g?.pulse(seatId, msg.angle); return;

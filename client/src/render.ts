@@ -1,4 +1,5 @@
 import { CONFIG, lightRadius, type ItemKind, type MarkKind, type Phase } from '../../shared/src/config';
+import { paintFox, paintCache, paw } from './fox';
 import { paintDawn } from './dawn';
 import type { Snapshot, ItemView, LanternView, PlayerView } from '../../shared/src/protocol';
 import { mulberry32 } from '../../shared/src/rng';
@@ -16,6 +17,7 @@ export interface Scene {
 	mePos: { x: number; y: number };
 	target?: { x: number; y: number };
 	home: Snapshot['home'];
+	fox: Snapshot['fox'];
 	rack: Snapshot['rack'];
 	strides: Map<string, number>;
 	players: PlayerView[];
@@ -63,6 +65,7 @@ export class Renderer {
 	private zoom = 1;
 	private dpr = 1;
 	private cam = { x: 0, y: 0 };
+	private pip = { x: 0, y: 0, right: true, stride: 0 };
 	private dawnPainted = false;
 	private flicker = 1;
 	private flickerTarget = 1;
@@ -196,19 +199,19 @@ export class Renderer {
 		this.drawEdgeArrows(s);
 	}
 
-	drawDawn(time: number, players: PlayerView[], colorOf: Scene['colorOf']): void {
+	drawDawn(time: number, players: PlayerView[], colorOf: Scene['colorOf'], rescued: boolean): void {
 		if (this.dawnPainted) return;
 		this.dawnPainted = reducedMotion.matches || time >= 9;
 		this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 		const crew = players.filter(p => p.s === 'ok');
 		paintDawn(this.ctx, this.w, this.h, reducedMotion.matches ? 7 : Math.max(0, time), this.treeSprites, crew.length,
-			(i, direction, step) => this.paintPlayer(this.ctx, crew[i].sl, colorOf(crew[i].id), direction, step, time * 1000));
+			(i, direction, step) => this.paintPlayer(this.ctx, crew[i].sl, colorOf(crew[i].id), direction, step, time * 1000), false, rescued);
 	}
 
-	paintPostcardScene(ctx: CanvasRenderingContext2D, width: number, height: number, coats: string[], storm: boolean): void {
+	paintPostcardScene(ctx: CanvasRenderingContext2D, width: number, height: number, coats: string[], storm: boolean, rescued: boolean): void {
 		// A portrait of the whole crew, including players who fell before dawn.
 		paintDawn(ctx, width, height, 7, this.treeSprites, coats.length,
-			(i, facing) => this.paintPlayer(ctx, [], coats[i], facing, 0, 0), storm);
+			(i, facing) => this.paintPlayer(ctx, [], coats[i], facing, 0, 0), storm, rescued);
 	}
 
 	private drawTrail(s: Scene): void {
@@ -331,6 +334,27 @@ export class Renderer {
 			this.upright(world.hearth.x, back, WALL_H + 13);
 			this.drawGarland(s, lit);
 		} });
+		if (s.fox) {
+			const fox = s.fox, pip = this.pip;
+			const dx = fox.x - pip.x, dy = fox.y - pip.y;
+			const moving = fox.state === 'following' && Math.hypot(dx, dy) < 80;
+			const k = moving ? 1 - Math.exp(-18 * s.dt) : 1;
+			pip.x += dx * k; pip.y += dy * k;
+			if (!moving) pip.right = fox.state === 'home' || fox.x < world.hearth.x;
+			else if (Math.abs(dx) > 1) pip.right = dx > 0;
+			const travel = Math.hypot(dx, dy) * k;
+			const time = reducedMotion.matches ? 0 : s.now / 1000;
+			pip.stride += travel / 6;
+			list.push({ y: pip.y, f: () => {
+				this.upright(pip.x, pip.y);
+				paintFox(this.ctx, time, fox.state, pip.right, moving && travel > .1 && time ? Math.sin(pip.stride) : 0);
+			} });
+			const cache = fox.state === 'home' && fox.cache;
+			if (cache) list.push({ y: cache.y - CONFIG.pip.cacheRange - 1, f: () => {
+				this.upright(cache.x, cache.y);
+				paintCache(this.ctx, time, cache.progress);
+			} });
+		}
 		for (const p of s.players) if (p.s === 'ok') list.push({ y: p.id === s.me?.id ? s.mePos.y : p.y, f: () => this.drawPlayer(p, s) });
 		for (const l of s.lanterns) list.push({ y: l.y, f: () => this.drawLanternPost(l, s) });
 		list.push({ y: world.hearth.y + 1, f: () => this.drawFlames(s) });
@@ -406,6 +430,8 @@ export class Renderer {
 			const m = s.mePos;
 			if (t.y > m.y - 4 && (t.y - m.y) * TILT < h * 0.9 && Math.abs(m.x - t.x) < w * 0.42 + 8) alpha = 0.35;
 		}
+		const objective = s.fox?.state === 'home' ? s.fox.cache : s.fox;
+		if (objective && t.y > objective.y && (t.y - objective.y) * TILT < h && Math.abs(objective.x - t.x) < w * .5) alpha = .28;
 		this.upright(t.x, t.y);
 		ctx.globalAlpha = alpha;
 		ctx.transform(1, 0, -sway * 0.012 * (t.r / 30), 1, 0, 0);
@@ -547,13 +573,16 @@ export class Renderer {
 	private drawPlayer(p: PlayerView, s: Scene): void {
 		const ctx = this.ctx;
 		const color = s.colorOf(p.id);
-		const face = s.facing.get(p.id) ?? Math.PI / 2;
+		const cache = s.fox?.state === 'home' ? s.fox.cache : undefined;
+		const index = cache?.helpers.indexOf(p.id) ?? -1;
+		const face = index >= 0 && cache ? Math.atan2(cache.y - p.y, cache.x - p.x) : s.facing.get(p.id) ?? Math.PI / 2;
+		const scoop = index < 0 ? 0 : reducedMotion.matches ? .65 : .55 + .45 * Math.sin(s.now / 98 + index * Math.PI);
 		const step = reducedMotion.matches ? 0 : Math.sin(s.strides.get(p.id) ?? 0);
 		this.upright(p.x, p.y);
-		this.paintPlayer(this.ctx, p.sl, color, face, step, s.now);
+		this.paintPlayer(this.ctx, p.sl, color, face, step, s.now, scoop);
 	}
 
-	private paintPlayer(ctx: CanvasRenderingContext2D, slots: PlayerView['sl'], color: string, face: number, step: number, now: number): void {
+	private paintPlayer(ctx: CanvasRenderingContext2D, slots: PlayerView['sl'], color: string, face: number, step: number, now: number, scoop = 0): void {
 		const fx = Math.cos(face);
 		const front = Math.sin(face) > -0.4;
 		ctx.save();
@@ -568,12 +597,12 @@ export class Renderer {
 			oval(x, y, 4.5, 5, leather);
 			oval(x, y - 4, 4.2, 2, '#c49a6c');
 		}
-		ctx.translate(0, -Math.abs(step) * 2);
+		ctx.translate(fx * scoop * 4, scoop * 5 - Math.abs(step) * 2);
 		oval(0, -15, 11, 11, leather);
 		oval(0, -9, 11, 3.5, '#f3d2a2');
 		oval(0, -16, 11, 9.5, color);
 		for (const side of [-1, 1]) {
-			const y = -17 + side * step * 3;
+			const y = -17 + side * step * 3 + scoop * 5;
 			oval(side * 10, y, 4.5, 7, color);
 			oval(side * 11, y + 4, 4, 2.5, '#ffddac');
 			oval(side * 11, y + 6, 4, 3.5, leather);
@@ -771,6 +800,8 @@ export class Renderer {
 				else if (p.s === 'ok') hole(pos.x, pos.y, CONFIG.personalLight * 1.25, p.id === s.me?.id ? 0.95 : 0.7, 12);
 				else hole(pos.x, pos.y, 40, 0.5);
 			}
+			if (s.fox && s.fox.state !== 'home') hole(s.fox.x, s.fox.y, 55, .8, 15);
+			if (s.fox?.state === 'home' && s.fox.cache) hole(s.fox.cache.x, s.fox.cache.y, 55, .75, 5);
 			if (s.sled && !s.sled.open) hole(s.sled.x, s.sled.y, 50, 0.35);
 		}
 		for (const pu of s.pulses) {
@@ -895,6 +926,31 @@ export class Renderer {
 
 	private drawIndicators(s: Scene): void {
 		const ctx = this.ctx;
+		if (s.fox) {
+			const cache = s.fox.state === 'home' ? s.fox.cache : undefined;
+			const target = s.fox.state === 'lost' ? s.fox : cache;
+			if (target && (s.gust !== 'active' || s.inCabin || Math.hypot(target.x - s.mePos.x, target.y - s.mePos.y) < CONFIG.personalLight)) {
+				const label = cache ? (cache.helpers.length ? `Digging · ${Math.round(cache.progress * 100)}%` : 'Buried coal') : 'Pip';
+				ctx.save();
+				ctx.font = "700 14px 'Barlow Condensed', sans-serif";
+				ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+				const w = ctx.measureText(label).width + 36;
+				// Keep the badge clear of hats and the local player's chevron.
+				let lift = 64;
+				for (const player of s.players) {
+					const pos = player.id === s.me?.id ? s.mePos : player;
+					const above = (target.y - pos.y) * TILT;
+					if (Math.abs(pos.x - target.x) < w / 2 + 20 && above < 95) lift = Math.max(lift, above + 76);
+				}
+				this.upright(target.x, target.y, lift);
+				ctx.fillStyle = '#10213b'; ctx.strokeStyle = '#ffcd71'; ctx.lineWidth = 1.2;
+				ctx.beginPath(); ctx.roundRect(-w / 2, -12, w, 24, 11); ctx.fill(); ctx.stroke();
+				paw(ctx, -w / 2 + 14, 0, .8, '#ffc868');
+				ctx.fillStyle = '#fff3d7'; ctx.fillText(label, -w / 2 + 26, 0);
+				ctx.restore();
+			}
+		}
+
 		if (s.target) {
 			this.upright(s.target.x, s.target.y);
 			const radius = s.target === this.world!.hearth ? 39 : 19;
@@ -1055,6 +1111,8 @@ export class Renderer {
 			targets.push({ x: p.x, y: p.y, color: p.s === 'downed' ? '#ff6b57' : s.colorOf(p.id), label: p.s === 'downed' ? `${p.n} is down` : p.n, urgent: p.s === 'downed' });
 		}
 		for (const m of s.marks) if (m.until > s.now) targets.push({ x: m.x, y: m.y, color: m.color, label: MARK_TEXT[m.kind] });
+		if (!blind && s.fox?.state === 'lost') targets.push({ ...s.fox, color: '#ffbc65', label: 'Pip' });
+		if (!blind && s.fox?.state === 'home' && s.fox.cache) targets.push({ ...s.fox.cache, color: '#ffbc65', label: 'Buried coal' });
 		if (s.sled && !s.sled.open) targets.push({ x: s.sled.x, y: s.sled.y, color: '#9cc7ff', label: 'Sled' });
 		if (!blind || pulseOn || s.home?.kind === 'trail') targets.push({ x: world.hearth.x, y: world.hearth.y, color: pulseOn || s.home?.kind === 'trail' ? '#ffd08a' : 'rgba(255, 190, 110, 0.55)', label: 'Hearth' });
 		const ctx = this.ctx;

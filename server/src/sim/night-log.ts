@@ -1,7 +1,7 @@
 import type { NightMoment } from '../../../shared/src/protocol';
 
 export function emptyWave() {
-	return { guides: 0, rescues: 0, lanterns: 0, relights: 0, coal: 0 };
+	return { foxRescued: 0, warmthGifts: 0, guides: 0, rescues: 0, lanterns: 0, relights: 0, coal: 0 };
 }
 
 // Keep one highlight per kind per participant. Names never enter the Director input.
@@ -11,6 +11,8 @@ export class NightLog {
 
 	record(m: NightMoment): void {
 		switch (m.kind) {
+			case 'fox': this.wave.foxRescued++; break;
+			case 'shared': this.wave.warmthGifts++; break;
 			case 'guide': this.wave.guides++; break;
 			case 'rescue': this.wave.rescues++; break;
 			case 'lantern': this.wave.lanterns++; break;

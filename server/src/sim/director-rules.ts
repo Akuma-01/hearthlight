@@ -55,6 +55,8 @@ export function ruleBasedChoice(i: DirectorInput): Omit<DirectorChoice, 'source'
 	// The storm remembers one thing the crew actually did, even without a model.
 	if (w?.relights) reason = 'I watched your last ember die. Somehow you found another.';
 	else if (w?.rescues) reason = 'I took one of you down. You went back through the cold for them.';
+	else if (w?.foxRescued) reason = 'I counted your boots in the snow. Where did those little paws come from?';
+	else if (w?.warmthGifts) reason = 'You gave away your warmth. I’ll have to chill you both.';
 	else if (w?.guides) {
 		const echoes = [
 			pick === 'headwind_gust' ? 'Your bell showed me the way home, too. Feel the wind turn.'

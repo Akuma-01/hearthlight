@@ -87,3 +87,13 @@ export function isBlocked(world: World, x: number, y: number, r: number): boolea
 	}
 	return false;
 }
+
+// A short interaction must not cross a cabin wall or a tree trunk.
+export function withinReach(world: World, from: { x: number; y: number }, to: { x: number; y: number }, range: number): boolean {
+	const length = Math.hypot(to.x - from.x, to.y - from.y);
+	if (length > range) return false;
+	for (let d = 0; d < length; d += 5) {
+		if (isBlocked(world, from.x + (to.x - from.x) * d / length, from.y + (to.y - from.y) * d / length, 3)) return false;
+	}
+	return true;
+}

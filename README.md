@@ -16,6 +16,8 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 |---|---|
 | W A S D or arrows | Move |
 | E | Pick up, drag a downed teammate, let go, pry open the sled |
+| Tap F | Share 20 warmth with Pip or a nearby cold teammate |
+| Hold F at a paw mark | Dig up coal with a free inventory slot |
 | Hold E at the hearth | Feed fuel from your pack every 0.35 s |
 | Tap E at the hearth with no fuel in your pack | Take one item from the rack and feed it to the fire |
 | 1 / 2 | Use the item in a slot: feed, place a lantern, light a flare |
@@ -26,9 +28,11 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 | M | Mute |
 
 - **Fuel.** During preparation, bots leave one log by the door for you. Follow the gold marker and press E to collect it, then hold E by the hearth. Coal is rare, sits far out and is worth almost three logs. Oil places a Signal Lantern that lights a patch of trail for 45 s.
+- **Find [Pip](docs/screens/30-pip.png).** In the first wave, look for a shivering fox outside the cabin. Share warmth and lead Pip back to the lit hearth. The rescue is optional. If you make it home, Pip marks a spot where you can dig up coal and joins the crew at sunrise and on your postcard.
+- **[Dig together](docs/screens/31-dig-together.png).** Hold F for two seconds alone or one second with a friend. The first player still digging when the coal comes loose gets it. If everyone stops, the snow fills back in. Take the coal home and watch for a new mark next wave.
 - **Fuel rack.** Once the first wave starts, companions stock a four-slot rack. You decide when to burn each delivery. Check the next item under the hearth meter before using it.
 - **Bring Me Home.** Answer within 10 seconds to turn the runner’s route into golden footprints for 12 seconds. The runner stops losing warmth while following them. Bringing them back into hearth light earns a guide credit. An answer costs 5 fuel and shares the pulse’s 20-second cooldown. When you’re the only active human, a companion can run back to answer you.
-- **Warmth.** It drains outside the light and you slow down as it drops. Firelight warms you, and so does the cabin, less so as the fire dies.
+- **Warmth.** It drains outside the light and you slow down as it drops. Firelight warms you, and so does the cabin, less so as the fire dies. You need at least 40 warmth to share. A teammate can receive it if they have 50 or less and are colder than you.
 - **Two slots.** You can't carry everything, so the team ends up with runners, gatherers and someone minding the fire without anyone assigning roles.
 - **Downed.** At zero warmth you collapse and have 30 s. A teammate can light a flare next to you, or drag you into the light, where you get up after 3 s. If nobody comes, you drift as a spirit light that shows the team nearby fuel, then respawn at the next lull. Solo players get one automatic self-revive per match.
 - **Gusts.** Wind and snow rise for 3 s, then a whiteout cuts your sight to almost nothing for 5 s.
@@ -181,7 +185,7 @@ hearthlight/
 
 What I ran, and the results:
 
-- **All 54 tests pass**, covering 36 simulation cases, 10 journal, postcard and Director cases, and 8 multiplayer regressions. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
+- **All 64 tests pass**, covering 45 simulation cases, 11 journal, postcard and Director cases, and 8 multiplayer regressions. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
 - **Companion balance** came from 50 seeded matches per strategy with two bots and a stationary scripted player. Idling won 0 matches. Checking the rack every two seconds and feeding at 70 fuel or below won 35. Adding an answer one second after each bell when fuel exceeded 15 won 39. A companion called during the first minute on 42 maps. These runs used the rules Director.
 - **All-bot balance** used 50 matches per team size. In these runs every bot can feed the fire directly.
 

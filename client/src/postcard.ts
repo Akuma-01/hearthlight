@@ -14,6 +14,7 @@ export function cardText(match: Recap, me: string, names: boolean) {
 	const anonymous = { ...match, stats: [] };
 	const crew = names ? match.stats.map(p => p.name).join('  ·  ') : '';
 	return {
+		rescued: match.moments.some(m => m.kind === 'fox'),
 		crew, title: match.result === 'won' ? 'Dawn breaks' : 'The storm won',
 		entries: journal(names ? match : anonymous, me),
 		stats: [
@@ -91,7 +92,7 @@ function drawCard(c: Brush, renderer: Renderer, text: ReturnType<typeof cardText
 	c.save();
 	c.translate(44, 44);
 	c.beginPath(); c.rect(0, 0, 1512, 736); c.clip();
-	renderer.paintPostcardScene(c, 1512, 736, coats, !won);
+	renderer.paintPostcardScene(c, 1512, 736, coats, !won, text.rescued);
 	const shade = c.createLinearGradient(0, 0, 0, 248);
 	shade.addColorStop(0, '#071739aa'); shade.addColorStop(1, '#07173900');
 	c.fillStyle = shade;

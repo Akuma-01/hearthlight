@@ -5,7 +5,7 @@ import { metrics } from './metrics';
 import { allowedModifiers, ruleBasedChoice, type DirectorChoice, type DirectorInput } from './sim/director-rules';
 
 const SYSTEM = `You are the Blizzard Director in a cooperative survival game. Between waves you pick the next storm modifier from a list you are given, and write one short line the storm "says" to the players.
-Rules: pick exactly one id from allowed. Cruising teams deserve a challenge; struggling teams deserve a risky chance. Speak as the storm. When possible, refer to one nonzero count in lastWave, such as a relit fire, a rescue or guiding a traveler home with the bell. Zero means it did not happen. Never invent an event. If lanterns were used, prefer freezing_mist when allowed. The reason is at most ${CONFIG.director.reasonMax} characters, atmospheric, second person, no numbers, no emoji.`;
+Rules: pick exactly one id from allowed. Cruising teams deserve a challenge; struggling teams deserve a risky chance. Speak as the storm. When possible, refer to one nonzero count in lastWave, such as a relit fire, sharing warmth, sheltering Pip the fox or guiding a traveler home with the bell. Zero means it did not happen. Never invent an event. If lanterns were used, prefer freezing_mist when allowed. The reason is at most ${CONFIG.director.reasonMax} characters, atmospheric, second person, no numbers, no emoji.`;
 
 const Output = z.object({
 	modifier: z.string(),

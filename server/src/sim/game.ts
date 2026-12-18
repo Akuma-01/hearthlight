@@ -1,13 +1,14 @@
 import { CONFIG, lightRadius, teamBurnFactor, type ItemKind, type MarkKind, type ModifierId, type Phase, type PlayerState } from '../../../shared/src/config';
 import { step, type MoverState } from '../../../shared/src/movement';
+import { FoxQuest } from './fox';
 import { NightLog, emptyWave } from './night-log';
 import { Footsteps, onTrail } from './footsteps';
 import type { HomeView, ItemView, LanternView, PlayerStats, PlayerView, ServerEvent, Snapshot } from '../../../shared/src/protocol';
 import { mulberry32 } from '../../../shared/src/rng';
-import { buildWorld, insideCabin, isBlocked, type World } from '../../../shared/src/world';
+import { buildWorld, insideCabin, isBlocked, withinReach, type World } from '../../../shared/src/world';
 import { allowedModifiers, classify, ruleBasedChoice, type DirectorChoice, type DirectorInput } from './director-rules';
 
-export interface Input { seq: number; dx: number; dy: number; act: boolean; }
+export interface Input { seq: number; dx: number; dy: number; act: boolean; dig?: boolean; }
 
 export interface SimPlayer extends MoverState {
 	id: string;
@@ -17,6 +18,7 @@ export interface SimPlayer extends MoverState {
 	slots: (ItemKind | null)[];
 	inputs: Input[];
 	last: Input;
+	digTicks: number;
 	ackSeq: number;
 	actPrev: boolean;
 	feedCd: number;
@@ -58,6 +60,7 @@ export class Game {
 	lowestFuel: number = CONFIG.hearth.start;
 	pulseCd = 0;
 	home?: HomeView;
+	private fox?: FoxQuest;
 	private tracks = new Map<string, Footsteps>();
 	rack: Fuel[] = [];
 	get hasHuman(): boolean {
@@ -113,7 +116,7 @@ export class Game {
 		const p: SimPlayer = {
 			id, name, bot, connected: true,
 			x: spot.x, y: spot.y, warmth: CONFIG.warmth.max, state: 'ok', dragging: false,
-			slots: [null, null], inputs: [], last: { seq: 0, dx: 0, dy: 0, act: false }, ackSeq: 0, actPrev: false,
+			slots: [null, null], inputs: [], digTicks: 0, last: { seq: 0, dx: 0, dy: 0, act: false }, ackSeq: 0, actPrev: false,
 			feedCd: 0, downTimer: 0, reviveTimer: 0, selfReviveTimer: 0, draggingId: null, draggedBy: null, markCd: 0,
 			stats: { id, name, bot, fuelCarried: 0, rescues: 0, downs: 0, coal: 0 },
 		};
@@ -158,6 +161,7 @@ export class Game {
 		p.connected = connected;
 		// Only acknowledged inputs belong to the seat across socket changes.
 		p.inputs.length = 0;
+		p.digTicks = 0;
 		p.last = { seq: p.ackSeq, dx: 0, dy: 0, act: false };
 		p.actPrev = false;
 	}
@@ -178,6 +182,11 @@ export class Game {
 		this.burn(dt);
 		this.updateHome(dt);
 		this.updateWarmth(dt);
+		const event = this.fox?.update(this.players, dt, this.wave, this.fuel);
+		if (event) {
+			this.log.record({ ...this.moment, kind: event.kind === 'foxHome' ? 'fox' : 'dig', by: event.by });
+			this.emit(event);
+		}
 		this.updateWorld(dt);
 		this.updatePhase(dt);
 		this.checkLoss();
@@ -194,9 +203,14 @@ export class Game {
 				input = p.inputs.shift()!;
 			}
 			if (input) {
+				// Tolerate brief jitter, but never finish a dig on a single stale input.
+				p.digTicks = input.dig ? Math.ceil(CONFIG.tickHz * .2) : 0;
 				p.last = input;
 				p.ackSeq = input.seq;
-			} else input = p.last;
+			} else {
+				if (p.digTicks > 0) p.digTicks--;
+				input = p.last;
+			}
 			this.move(p, input, dt);
 			this.handleAct(p, input.act);
 		}
@@ -322,6 +336,23 @@ export class Game {
 		if (!k) return;
 		p.slots[slot] = null;
 		this.spawnItem(k, p.x + 14, p.y + 10);
+	}
+
+	shareWarmth(id: string, to: string): void {
+		const p = this.players.get(id);
+		const { warmth, minimum, cold, range } = CONFIG.share;
+		if (!this.running || !p?.connected || p.bot || p.state !== 'ok' || p.dragging || p.warmth < minimum) return;
+		if (to === 'pip') {
+			if (!this.fox?.follow(p)) return;
+		} else {
+			const other = this.players.get(to);
+			if (!other?.connected || other.state !== 'ok' || other.warmth > cold || other.warmth >= p.warmth
+				|| !withinReach(this.world, p, other, range)) return;
+			other.warmth += warmth;
+			this.log.record({ ...this.moment, kind: 'shared', by: id, who: to });
+		}
+		p.warmth -= warmth;
+		this.emit({ kind: 'warm', by: id, to });
 	}
 
 	// ---------- Bring Me Home ----------
@@ -699,6 +730,10 @@ export class Game {
 		this.gust = 'none';
 		this.gustTimer = 12 + this.rand() * 6;
 		this.log.wave = emptyWave();
+		if (this.hasHuman) {
+			this.fox ??= new FoxQuest(this.world);
+			this.fox.reveal(this.wave);
+		}
 		this.waveStartFuel = this.fuel;
 		this.downsThisWave = 0;
 		this.directorRequested = false;
@@ -829,6 +864,7 @@ export class Game {
 		const lanterns: LanternView[] = [...this.lanterns.values()].map((l) => ({ id: l.id, x: r1(l.x), y: r1(l.y), r: lr, life: Math.ceil(l.life) }));
 		return {
 			t: 'snapshot',
+			fox: this.fox?.snapshot(),
 			home: this.home ? { ...this.home, seconds: r1(this.home.seconds) } : undefined,
 			canRing: viewer && this.canRing(viewer),
 			rack: this.rack.length ? [...this.rack] : undefined,

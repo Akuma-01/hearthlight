@@ -104,11 +104,11 @@ The doc lists the metrics. The auto-recover alarm is extra and costs nothing.
 **Tilted 2.5D camera instead of a flat top-down view.**
 The ground plane is squashed to 78% vertically. Trees, players, cabin walls, lantern posts and the hearth flames are drawn upright and sorted by depth. A tree standing between you and the camera fades out. The darkness mask is drawn with the same squash, so light pools sit on the ground. This is a rendering choice only: the simulation is still flat 2D.
 
-**UI in a "dark chip" style: caps labels, hexagon key glyphs, bracketed groups, segmented meters, an angled timer.**
-Requested during development, with reference images.
+**A night palette with amber for fuel and blue for warmth.**
+The forest brightens at dawn. A thin ring marks the actual hearth radius even as the flame flickers. During rescues the server reports progress so both players see when to stop dragging. It also reports how long the team has to relight an extinguished hearth.
 
-**Title screen with a live attract scene and companions (bots) picked on the title screen.**
-"Light the fire" starts a solo match with 0 to 3 bots in one click, which meets the 30-second rule. Bots fill empty seats in hosted rooms too.
+**Illustrated menu with falling snow and a companion selector.**
+"Light the fire" starts a solo match with 0 to 3 bots in one click, which meets the 30-second rule. Hosts can add bots to their cabins too. In rooms with a human player, bots leave one doorway log for the team during preparation. A marker follows visible fuel, then the hearth, until the player feeds the fire.
 
 **Ping is Q, then 1 / 2 / 3; also Q then click.**
 As in the doc, plus a small on-screen menu.
@@ -116,8 +116,8 @@ As in the doc, plus a small on-screen menu.
 **Self-hosted fonts (Fredoka, Barlow Condensed, both OFL).**
 No third-party requests from the page.
 
-**Icons are typographic key caps and canvas-drawn item sprites, not an icon set.**
-No icon library was reachable from the build environment.
+**Menu icons are inline SVG masks.**
+Item sprites, players, weather and the world are drawn in Canvas.
 
 **Dev scene tools (`window.__hl.dev`) exist only when the server runs with `DEV_TOOLS=1`.**
 They were used to script screenshots of specific moments. The server ignores dev messages otherwise.
@@ -125,4 +125,6 @@ They were used to script screenshots of specific moments. The server ignores dev
 ## AI tools used during development
 
 - **Claude Code** (Anthropic): planning, writing the code, tests, infrastructure and documentation, running the test, balance, network and screenshot scripts, and reviewing screenshots.
+- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, rescue feedback and match recap.
+- **OpenAI image generation** produced the title and lobby background [winter-night.png](client/public/winter-night.png). The prompt described a moonlit alpine forest in gouache, two travelers in orange and blue parkas, and a lantern-lit cabin, with dark space at left for the menu.
 - **Amazon Bedrock (Nova Micro)** runs inside the game as the Blizzard Director. It was not called during development, because no working AWS credentials were available. See the README.

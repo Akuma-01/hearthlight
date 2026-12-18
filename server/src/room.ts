@@ -30,7 +30,7 @@ export class Room {
 	bots: BotDriver | null = null;
 	emptySince: number | null = null;
 	private tickCount = 0;
-	private ended = false;
+	private recap: Extract<ServerMsg, { t: 'ended' }> | null = null;
 
 	constructor(readonly code: string, private director: Director, private store: Store, readonly solo: boolean) { }
 
@@ -54,8 +54,7 @@ export class Room {
 				seat.socket?.close(4000, 'replaced');
 				seat.socket = socket;
 				seat.goneAt = null;
-				const p = this.game?.players.get(seat.id);
-				if (p) p.connected = true;
+				this.game?.setConnected(seat.id, true);
 				this.emptySince = null;
 				return seat;
 			}
@@ -67,11 +66,21 @@ export class Room {
 		const seat = this.seats.get(seatId);
 		if (!seat || seat.socket !== socket) return;
 		seat.socket = null;
-		seat.goneAt = Date.now();
+		seat.goneAt = performance.now();
 		seat.ready = false;
-		const p = this.game?.players.get(seatId);
-		if (p) p.connected = false;
-		this.broadcastLobby();
+		this.game?.setConnected(seatId, false);
+		if (!this.game) this.broadcastLobby();
+	}
+
+	resume(seat: Seat): void {
+		if (!this.game) {
+			this.broadcastLobby();
+			return;
+		}
+		this.send(seat, this.lobbyMsg());
+		this.send(seat, { t: 'started', seed: this.game.seed });
+		this.send(seat, this.game.snapshotFor(seat.id));
+		if (this.recap) this.send(seat, this.recap);
 	}
 
 	handle(seatId: string, msg: ClientMsg): void {
@@ -98,7 +107,7 @@ export class Room {
 			case 'rematch':
 				if (!g || g.running) return;
 				this.game = null;
-				this.ended = false;
+				this.recap = null;
 				for (const s of this.seats.values()) s.ready = false;
 				this.broadcastLobby();
 				if (this.solo) { const s = this.seats.get(seatId); if (s) { s.ready = true; this.maybeStart(); } }
@@ -118,7 +127,10 @@ export class Room {
 		const seed = (Math.random() * 2 ** 31) | 0;
 		const game = new Game({ seed });
 		this.bots = new BotDriver(game);
-		for (const s of this.seats.values()) game.addPlayer(s.id, s.name);
+		for (const s of this.seats.values()) {
+			const player = game.addPlayer(s.id, s.name);
+			player.connected = !!s.socket;
+		}
 		for (let i = 0; i < this.botCount; i++) {
 			const p = game.addPlayer(`bot${i}`, BOT_NAMES[i], true);
 			this.bots.register(p, i);
@@ -129,7 +141,7 @@ export class Room {
 			}).catch(() => undefined);
 		};
 		this.game = game;
-		this.ended = false;
+		this.recap = null;
 		this.tickCount = 0;
 		game.start();
 		this.broadcast({ t: 'started', seed });
@@ -153,14 +165,14 @@ export class Room {
 		if (this.tickCount % (CONFIG.tickHz / CONFIG.snapshotHz) === 0 || !g.running) {
 			for (const s of this.seats.values()) if (s.socket) this.send(s, g.snapshotFor(s.id));
 		}
-		if (!g.running && !this.ended) this.finish(g);
+		if (!g.running && !this.recap) this.finish(g);
 	}
 
 	private finish(g: Game): void {
-		this.ended = true;
 		const stats = [...g.players.values()].map((p) => p.stats);
 		const result = g.result!;
-		this.broadcast({ t: 'ended', result: result.result, cause: result.cause, stats, lowestFuel: Math.round(g.lowestFuel), wavesSurvived: g.wavesSurvived(), duration: Math.round(g.elapsed) });
+		this.recap = { t: 'ended', result: result.result, cause: result.cause, stats, lowestFuel: Math.round(g.lowestFuel), wavesSurvived: g.wavesSurvived(), duration: Math.round(g.elapsed) };
+		this.broadcast(this.recap);
 		metrics.count(result.result === 'won' ? 'MatchWon' : 'MatchLost');
 		this.store.saveRun({
 			id: randomUUID(),
@@ -177,9 +189,9 @@ export class Room {
 	}
 
 	private expireSeats(): void {
-		const now = Date.now();
+		const now = performance.now();
 		for (const s of [...this.seats.values()]) {
-			if (s.goneAt && now - s.goneAt > SEAT_HOLD_MS) {
+			if (s.goneAt !== null && now - s.goneAt >= SEAT_HOLD_MS) {
 				this.seats.delete(s.id);
 				this.game?.removePlayer(s.id);
 				if (this.hostId === s.id) this.hostId = this.seats.keys().next().value ?? '';
@@ -193,7 +205,7 @@ export class Room {
 	}
 
 	get abandoned(): boolean {
-		return this.emptySince !== null && Date.now() - this.emptySince > EMPTY_ROOM_MS;
+		return this.emptySince !== null && performance.now() - this.emptySince > EMPTY_ROOM_MS;
 	}
 
 	lobbyMsg(): ServerMsg {

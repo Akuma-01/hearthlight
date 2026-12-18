@@ -39,15 +39,15 @@ Because both sides run the same movement code with the same world, the replay us
 
 The server never takes a position from the client. It takes `dx, dy`, clamps the vector to length 1, applies speed, collision, slowdown and headwind, and that's the truth.
 
-Measured with `npm run netsim`, which runs bot clients through a delayed and jittered socket:
+Measured with `npm run netsim` over 30 seconds per scenario, excluding startup. Each sample measures how far reconciliation moves the predicted position before visual smoothing. Each row reports the highest per-client p95 and the largest individual correction.
 
-| Link | p95 correction | Worst correction |
+| Simulated one-way delay | p95 correction | Worst correction |
 |---|---|---|
-| 30 ± 10 ms, 1 client | 0.08 units | 5.5 units |
-| 60 ± 30 ms, 4 clients | 0.08 units | 6.2 units |
-| 120 ± 60 ms, 2 clients | 0.08 units | 5.4 units |
+| 30–40 ms, 1 client | 0.09 units | 8.00 units |
+| 60–90 ms, 4 clients | 0.10 units | 8.03 units |
+| 120–180 ms, 2 clients | 0.10 units | 6.54 units |
 
-A player is 22 units across. The occasional 5 to 6 unit correction comes from moments the client can't predict, such as a state change applied on the server between two inputs.
+A player is 22 units across and travels up to 8 units per normal 50 ms movement step. All clients averaged 10 snapshots per second. The simulator schedules packets and the server refills its rate limiter using a monotonic clock so system clock adjustments cannot delay packets or drain the input budget.
 
 ### Everyone else: interpolate in the past
 
@@ -59,7 +59,7 @@ A client on a jittery link sends inputs in bursts. If the server applied every i
 
 ### Reconnects
 
-On join the server issues a random token and stores only its SHA-256 hash. If the socket drops, the seat is held for 30 s, and the player stops moving. The client retries every 1.5 s with the token. Rejoining with a matching token restores the seat and everything carried, and the next snapshot brings the client up to date. If the seat expires, carried items drop where the player stood. If the server itself restarted and the room is gone, the client returns to the title screen.
+On join the server issues a random token and stores only its SHA-256 hash. When the socket drops, the server clears queued and held controls and holds the seat for 30 seconds. The client tries immediately, then retries failed connections every 1.5 seconds. A matching token restores the seat and inventory. The first snapshot supplies the last acknowledged input number, so a fresh client can send the next input immediately. If the match ended during the disconnect, the server also sends the recap. Expired seats drop their items. If the server restarted and the room is gone, the client returns to the title screen.
 
 ## 2. Concurrency
 

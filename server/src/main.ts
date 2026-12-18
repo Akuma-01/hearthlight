@@ -71,7 +71,7 @@ function originOk(req: IncomingMessage): boolean {
 }
 
 function allowJoin(ip: string): boolean {
-	const now = Date.now();
+	const now = performance.now();
 	const list = (joinAttempts.get(ip) ?? []).filter((t) => now - t < 60_000);
 	list.push(now);
 	joinAttempts.set(ip, list);
@@ -95,7 +95,7 @@ function onConnection(ws: WebSocket, ip: string): void {
 	let room: Room | null = null;
 	let seat: Seat | null = null;
 	let tokens = 40;
-	let last = Date.now();
+	let last = performance.now();
 	let alive = true;
 	ws.on('pong', () => { alive = true; });
 	const heartbeat = setInterval(() => {
@@ -105,7 +105,7 @@ function onConnection(ws: WebSocket, ip: string): void {
 	}, 10_000);
 
 	ws.on('message', async (raw, isBinary) => {
-		const now = Date.now();
+		const now = performance.now();
 		tokens = Math.min(40, tokens + ((now - last) / 1000) * 30);
 		last = now;
 		if (tokens < 1) { metrics.count('RateLimited'); return; }
@@ -140,8 +140,7 @@ function onConnection(ws: WebSocket, ip: string): void {
 							seat = back;
 							metrics.count('Reconnects');
 							send(ws, { t: 'welcome', playerId: seat.id, token: parsed.token, code: room.code, solo: room.solo });
-							send(ws, room.lobbyMsg());
-							if (room.game) { send(ws, { t: 'started', seed: room.game.seed }); send(ws, room.game.snapshotFor(seat.id)); }
+							room.resume(seat);
 							return;
 						}
 					}
@@ -161,7 +160,7 @@ function onConnection(ws: WebSocket, ip: string): void {
 			return;
 		}
 		if (parsed.t === 'dev' && process.env.DEV_TOOLS !== '1') return;
-		if (room && seat) room.handle(seat.id, parsed);
+		if (room && seat?.socket === ws) room.handle(seat.id, parsed);
 	});
 
 	ws.on('close', () => {

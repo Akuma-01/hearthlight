@@ -22,25 +22,28 @@
 			<h1 class="logo"><span>Hearth</span><span>light</span></h1>
 			<p class="tagline">Keep the fire alive until dawn</p>
 		</div>
+		<label class="name-row"><span class="sub-label">Your name</span><input id="name" maxlength="16" autocomplete="off"
+				spellcheck="false" /><i class="pen"></i></label>
 		<nav class="menu" id="menu">
-			<button class="menu-item selected" id="play-solo">Light the fire</button>
+			<button class="menu-item selected" id="play-solo"><i class="fire-icon"></i>Light the fire</button>
 			<div class="menu-sub" id="solo-sub">
 				<span class="sub-label">Companions</span>
 				<button class="arrow" id="bots-down" aria-label="Fewer bot companions">&lsaquo;</button>
 				<span id="bots-value" class="sub-value">2 bots</span>
 				<button class="arrow" id="bots-up" aria-label="More bot companions">&rsaquo;</button>
 			</div>
-			<button class="menu-item" id="host">Host a cabin</button>
-			<button class="menu-item" id="join-open">Join a cabin</button>
+			<button class="menu-item" id="host"><i class="cabin-icon"></i>Host a cabin</button>
+			<button class="menu-item" id="join-open" aria-expanded="false" aria-controls="join-sub"><i class="group-icon"></i>Join a cabin</button>
 			<div class="menu-sub hidden" id="join-sub">
-				<input id="code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
+				<input id="code" aria-label="Cabin code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
 				<button class="chip-btn" id="join">Join</button>
 			</div>
 		</nav>
-		<label class="name-row"><span class="sub-label">Name</span><input id="name" maxlength="16" autocomplete="off"
-				spellcheck="false" /></label>
 		<p id="title-error" class="error" role="alert"></p>
-		<div id="history" class="history brackets"></div>
+		<div class="utilities">
+			<details class="runs"><summary>Recent nights</summary><div id="history" class="history"></div></details>
+			<button id="sound" aria-label="Mute sound"><i class="speaker"></i></button>
+		</div>
 		<div class="keys-hint">
 			<span><i class="hex">W</i><i class="hex">A</i><i class="hex">S</i><i class="hex">D</i> Move</span>
 			<span><i class="hex">E</i> Pick up / feed / drag</span>
@@ -85,7 +88,7 @@
 		</div>
 		<ul id="team" class="hud-right"></ul>
 		<div class="hud-bottom">
-			<div id="prompt" class="bubble"></div>
+			<div id="prompt" role="status" class="bubble"></div>
 			<div class="bottom-row">
 				<div class="brackets actions" id="actions"></div>
 				<div class="brackets slots">
@@ -94,13 +97,13 @@
 				</div>
 			</div>
 		</div>
-		<div id="banner" class="banner"></div>
+		<div id="banner" role="status" class="banner"></div>
 		<div id="ping-menu" class="ping-menu hidden">
 			<button data-mark="coal" class="action"><i class="hex">1</i>Coal here</button>
 			<button data-mark="help" class="action"><i class="hex">2</i>Help me</button>
 			<button data-mark="back" class="action"><i class="hex">3</i>Come back</button>
 		</div>
-		<div id="toasts" class="toasts"></div>
+		<div id="toasts" role="status" class="toasts"></div>
 		<div id="net" class="net"></div>
 	</section>
 

@@ -137,7 +137,7 @@ export class BotDriver {
 			let best: { id: number; x: number; y: number } | null = null;
 			let bestScore = Infinity;
 			for (const it of g.items.values()) {
-				if (!kinds.includes(it.k) || claimed.has(it.id) || !g.known.has(it.id)) continue;
+				if (it.id === g.reservedLog || !kinds.includes(it.k) || claimed.has(it.id) || !g.known.has(it.id)) continue;
 				const dh = dist(it, hearth);
 				if (dh > reach) continue;
 				const pref = kinds.indexOf(it.k) * 400;

@@ -1,11 +1,11 @@
-import type { ModifierId } from '../../shared/src/config';
+import { CONFIG, type ModifierId } from '../../shared/src/config';
 import { step, type MoverState } from '../../shared/src/movement';
 import type { PlayerView, Snapshot } from '../../shared/src/protocol';
 import type { World } from '../../shared/src/world';
 
 export interface PendingInput { seq: number; dx: number; dy: number; act: boolean; }
 
-const DT = 0.05;
+const DT = 1 / CONFIG.tickHz;
 
 export class Predictor {
 	me: MoverState = { x: 0, y: 0, warmth: 100, state: 'ok', dragging: false };
@@ -31,6 +31,8 @@ export class Predictor {
 	}
 
 	reconcile(snap: Snapshot, view: PlayerView): void {
+		// A fresh predictor may be resuming a seat thousands of inputs into a match.
+		this.seq = Math.max(this.seq, snap.ackSeq);
 		this.modifier = snap.modifier;
 		const before = { x: this.me.x, y: this.me.y };
 		this.me.x = view.x;

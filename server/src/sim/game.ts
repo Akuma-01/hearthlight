@@ -67,10 +67,17 @@ export class Game {
 	known = new Set<number>();
 	private discoverClock = 0;
 	private nextId = 1;
+	private starterLog: number | undefined;
+
+	// Give a new player time to try a pickup before bots clear the doorway.
+	get reservedLog(): number | undefined {
+		return this.phase === 'prep' ? this.starterLog : undefined;
+	}
 	private spawnTimer = 0;
 	private veins: { x: number; y: number }[] = [];
 	private waveStartFuel: number = CONFIG.hearth.start;
 	private downsThisWave = 0;
+	private completedWaves = 0;
 
 	onDirectorNeeded: ((input: DirectorInput) => void) | null = null;
 
@@ -123,16 +130,25 @@ export class Game {
 		this.fillItems();
 		const { door } = this.world;
 		for (let i = 0; i < CONFIG.items.doorWood; i++) {
-			this.spawnItem('wood', door.x - 45 + i * 30, door.y + 40 + (i % 2) * 16);
+			const id = this.spawnItem('wood', door.x - 45 + i * 30, door.y + 40 + (i % 2) * 16);
+			if (i === 0 && [...this.players.values()].some(p => !p.bot)) this.starterLog = id;
 		}
 		this.emit({ kind: 'phase', phase: 'prep', wave: 0 });
-		this.emit({ kind: 'prompt', text: 'Wood lies by the door. Walk over it and press E to pick it up.' });
+	}
+
+	setConnected(id: string, connected: boolean): void {
+		const p = this.players.get(id);
+		if (!p) return;
+		p.connected = connected;
+		// Only acknowledged inputs belong to the seat across socket changes.
+		p.inputs.length = 0;
+		p.last = { seq: p.ackSeq, dx: 0, dy: 0, act: false };
+		p.actPrev = false;
 	}
 
 	queueInput(id: string, input: Input): void {
 		const p = this.players.get(id);
-		if (!p) return;
-		if (input.seq <= p.ackSeq) return;
+		if (!p?.connected || input.seq <= (p.inputs.at(-1)?.seq ?? p.ackSeq)) return;
 		p.inputs.push(input);
 		if (p.inputs.length > MAX_QUEUED_INPUTS) p.inputs.splice(0, p.inputs.length - MAX_QUEUED_INPUTS);
 	}
@@ -163,10 +179,7 @@ export class Game {
 			if (input) {
 				p.last = input;
 				p.ackSeq = input.seq;
-			} else {
-				input = { ...p.last, seq: p.ackSeq };
-				if (!p.connected) { input.dx = 0; input.dy = 0; input.act = false; }
-			}
+			} else input = p.last;
 			this.move(p, input, dt);
 			this.handleAct(p, input.act);
 		}
@@ -206,7 +219,8 @@ export class Game {
 			return;
 		}
 		if (p.slots.includes(null)) {
-			const item = this.nearest([...this.items.values()], p, CONFIG.interactRange);
+			const items = [...this.items.values()];
+			const item = this.nearest(p.bot ? items.filter(it => it.id !== this.reservedLog) : items, p, CONFIG.interactRange);
 			if (item) {
 				this.items.delete(item.id);
 				this.known.delete(item.id);
@@ -369,7 +383,7 @@ export class Game {
 		else rate = CONFIG.phases.prepBurn;
 		if (this.fuel < CONFIG.hearth.smoulderBelow) rate *= CONFIG.hearth.smoulderMul;
 		this.fuel = Math.max(0, this.fuel - rate * teamBurnFactor(this.teamSize) * dt);
-		if (this.phase === 'wave') this.lowestFuel = Math.min(this.lowestFuel, this.fuel);
+		this.lowestFuel = Math.min(this.lowestFuel, this.fuel);
 		this.fuelZeroFor = this.fuel <= 0 ? this.fuelZeroFor + dt : 0;
 	}
 
@@ -524,9 +538,10 @@ export class Game {
 		}
 	}
 
-	spawnItem(k: ItemKind, x: number, y: number): void {
+	spawnItem(k: ItemKind, x: number, y: number): number {
 		const id = this.nextId++;
 		this.items.set(id, { id, k, x, y });
+		return id;
 	}
 
 	private spawnSpot(i: number): { x: number; y: number } {
@@ -638,13 +653,15 @@ export class Game {
 	}
 
 	private finish(result: 'won' | 'lost', cause: string): void {
+		this.completedWaves = result === 'won' ? this.wave : this.wavesSurvived();
 		this.phase = result;
 		this.result = { result, cause };
 		this.emit({ kind: 'phase', phase: result, wave: this.wave });
 	}
 
 	wavesSurvived(): number {
-		if (this.result?.result === 'won') return CONFIG.phases.waves.length;
+		if (this.result) return this.completedWaves;
+		if (this.phase === 'lull') return this.wave;
 		return Math.max(0, this.wave - 1);
 	}
 
@@ -657,6 +674,10 @@ export class Game {
 	playerView(p: SimPlayer): PlayerView {
 		return {
 			id: p.id, n: p.name, x: r1(p.x), y: r1(p.y), w: Math.round(p.warmth), s: p.state,
+			draggedBy: p.draggedBy ?? undefined,
+			reviveProgress: p.state !== 'downed' ? undefined : p.selfReviveTimer > 0
+				? 1 - p.selfReviveTimer / CONFIG.downed.soloSelfReviveDelay
+				: p.reviveTimer / CONFIG.downed.reviveInLight,
 			sl: [...p.slots], d: p.dragging, b: p.bot, dt: Math.ceil(p.downTimer), c: p.selfReviveTimer > 0 ? 1 : 0, on: p.connected,
 		};
 	}
@@ -699,6 +720,7 @@ export class Game {
 			wave: this.wave,
 			timeLeft: Math.max(0, Math.round(this.timeLeft * 10) / 10),
 			fuel: Math.round(this.fuel * 10) / 10,
+			relightSeconds: this.fuel <= 0 ? Math.max(0, Math.ceil(CONFIG.hearth.deadGrace - this.fuelZeroFor)) : undefined,
 			pulseCd: Math.ceil(this.pulseCd),
 			flares: 0,
 			gust: this.gust,

@@ -20,10 +20,13 @@
 		"synth": "npm run build && npm -w infra run synth"
 	},
 	"devDependencies": {
+		"@types/node": "^22.0.0",
 		"concurrently": "^9.1.0",
 		"tsx": "^4.19.0",
 		"typescript": "^5.6.0",
-		"vitest": "^2.1.0",
-		"@types/node": "^22.0.0"
+		"vitest": "^2.1.0"
+	},
+	"dependencies": {
+		"@openai/codex": "^0.179.0"
 	}
 }

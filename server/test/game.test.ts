@@ -52,6 +52,59 @@ describe('phases', () => {
 	});
 });
 
+describe('match feedback', () => {
+	it('leaves a doorway log for a human during prep, then releases it', () => {
+		const g = new Game({ seed: 42 });
+		const human = g.addPlayer('human', 'Human');
+		const bot = g.addPlayer('bot', 'Bot', true);
+		g.start();
+		const log = g.items.get(g.reservedLog!)!;
+		g.items.clear();
+		g.items.set(log.id, log);
+		for (const p of [human, bot]) {
+			p.x = log.x;
+			p.y = log.y;
+			g.queueInput(p.id, { seq: 1, dx: 0, dy: 0, act: p.bot });
+		}
+		g.tick(DT);
+		expect(bot.slots).toEqual([null, null]);
+		g.queueInput(human.id, { seq: 2, dx: 0, dy: 0, act: true });
+		g.tick(DT);
+		expect(human.slots[0]).toBe('wood');
+		run(g, CONFIG.phases.prep);
+		expect(g.reservedLog).toBeUndefined();
+	});
+
+	it('counts completed waves and records the minimum even during a lull', () => {
+		const g = setup();
+		run(g, CONFIG.phases.prep + CONFIG.phases.waves[0].duration + 1);
+		expect(g.phase).toBe('lull');
+		g.fuel = 0;
+		run(g, 1.25);
+		expect(g.snapshotFor('p0').relightSeconds).toBe(4);
+		run(g, 4);
+		expect(g.phase).toBe('lost');
+		expect(g.lowestFuel).toBe(0);
+		expect(g.wavesSurvived()).toBe(1);
+	});
+
+	it('clears the countdown after feeding and reports recovery only while downed', () => {
+		const g = setup(2);
+		const p = g.players.get('p0')!;
+		g.fuel = 0;
+		run(g, 1);
+		p.slots[0] = 'wood';
+		g.use('p0', 0);
+		expect(g.snapshotFor('p0').relightSeconds).toBeUndefined();
+		g.devCommand('p0', 'down');
+		run(g, CONFIG.downed.reviveInLight / 2);
+		const teammate = () => g.snapshotFor('p0').players.find(player => player.id === 'p1')!;
+		expect(teammate().reviveProgress).toBeCloseTo(0.5);
+		run(g, 2);
+		expect(teammate().reviveProgress).toBeUndefined();
+	});
+});
+
 describe('hearth burn', () => {
 	it('does not burn during preparation', () => {
 		const g = setup(1);

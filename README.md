@@ -4,7 +4,7 @@ A real-time co-op winter survival game for the browser. One to four players shar
 
 No install and no account. Open the link, press **Light the fire**, and you're playing alone with up to three bot companions. Or host a cabin and send the 4-letter code or link to friends.
 
-![Wave one at the edge of the light](docs/screens/22-wave-edge.png)
+![Wave one at the cabin](docs/screens/22-wave-cabin.png)
 
 ## How to play
 
@@ -19,7 +19,7 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 | Mouse + Space or click (inside the cabin) | Hearth Pulse: an aimed beam that lights the way home, even through gusts |
 | M | Mute |
 
-- **Fuel.** Wood is common and close. Coal is rare, sits far out and is worth almost three logs. Oil places a Signal Lantern that lights a patch of trail for 45 s.
+- **Fuel.** During preparation, bots leave one log by the door for you. Follow the gold marker and press E to collect it, then hold E by the hearth. Coal is rare, sits far out and is worth almost three logs. Oil places a Signal Lantern that lights a patch of trail for 45 s.
 - **Warmth.** It drains outside the light and you slow down as it drops. Firelight warms you, and so does the cabin, less so as the fire dies.
 - **Two slots.** You can't carry everything, so the team ends up with runners, gatherers and someone minding the fire without anyone assigning roles.
 - **Downed.** At zero warmth you collapse and have 30 s. A teammate can light a flare next to you, or drag you into the light, where you get up after 3 s. If nobody comes, you drift as a spirit light that shows the team nearby fuel, then respawn at the next lull. Solo players get one automatic self-revive per match.
@@ -50,7 +50,7 @@ Other scripts:
 
 | Command | What it does |
 |---|---|
-| `npm test` | Simulation unit tests (vitest) |
+| `npm test` | Simulation and multiplayer regression tests (Vitest) |
 | `npm run typecheck` | `tsc` for server, client and infra |
 | `npm run sim -- 50` | Headless bot matches, 50 per team size, prints a balance table |
 | `npm run netsim` | Starts a server and runs bot clients with added latency and jitter, measures prediction error |
@@ -150,7 +150,7 @@ hearthlight/
                      metrics.ts
   server/src/sim/    game.ts (authoritative simulation), bots.ts,
                      director-rules.ts, headless.ts
-  server/test/       vitest simulation tests
+  server/test/       Vitest simulation and multiplayer tests
   client/src/        main.ts (screens, input, HUD), net.ts, sync.ts
                      (prediction and interpolation), render.ts, audio.ts
   client/public/     self-hosted fonts, favicon
@@ -163,7 +163,7 @@ hearthlight/
 
 What I ran, and the results:
 
-- **Unit tests:** 19 vitest tests on the simulation pass. They cover phases and timer carry-over, burn, warmth, downed to spirit to respawn, solo self-revive, drag revive with rescuer credit, flares, two players grabbing the same item, feeding, stale input, the movement speed cap, Director rules, and bots finishing full matches.
+- **Unit tests:** 22 simulation tests and 7 multiplayer regression tests pass. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
 - **Balance:** headless bot matches, 50 per team size, with today's code:
 
   | Team | Win rate | Wins below 15 fuel | Median lowest fuel in wins |
@@ -173,8 +173,9 @@ What I ran, and the results:
   | 3 | 60% | 14 | 16 |
   | 4 | 44% | 5 | 34 |
 
-- **Network:** `npm run netsim` with simulated delay. At 30 ± 10 ms, 60 ± 30 ms with 4 clients, and 120 ± 60 ms, the client's predicted position matched the server to within 0.08 units at p95 (the player is 22 units wide). The worst single correction was about 6 units. Snapshots arrived at about 10.5 per second.
-- **Browser:** Playwright drives real Chromium through scripted scenes: title, prep, a wave, freezing, a gust warning, a whiteout, a downed teammate, a dying fire, the Director banner and the end recap. No page errors. The screenshots are in `docs/screens/`.
+- **Network:** In 30-second local runs with 1, 2 and 4 clients, each received 10 snapshots per second. The largest per-client p95 correction was 0.10 units and the largest single correction was 8.03 units. A player is 22 units wide. Reproduce the four-client scenario with `npm run netsim -- 4 60 30 30` (clients, minimum one-way delay in ms, added jitter in ms, duration in seconds).
+- **Reconnect:** Two local Chromium tabs shared a cabin. After a socket drop, the first input resumed at the server's next sequence number. After refreshing and rejoining, the same player moved and the other tab saw the movement.
+- **Browser:** Local Chromium checks covered hosting, joining, reconnecting, solo play with two bots, rescue feedback, whiteouts, the Director banner, both endings and a rematch. The scene checks used the local rules fallback and development controls to advance waves and trigger specific events. See the [menu](docs/screens/20-title.png) and [first wave](docs/screens/22-wave-cabin.png).
 - **Infrastructure:** `cdk synth` succeeds (43 resources).
 
 What I could **not** test:
@@ -190,5 +191,4 @@ What I could **not** test:
 - One EC2 instance: no failover, and a restart ends live matches. Clients show a reconnecting banner, then return to the title screen (tested locally).
 - The CloudFront to EC2 hop is plain HTTP. Traffic is encrypted between the browser and CloudFront only.
 - Balance is tuned against bots, not people. In particular, the 4-player win rate is the lowest of the four team sizes, because bots crowd each other.
-- Name tags and pings stand upright in the 2.5D view, so a tree can partly cover a downed teammate's tag. The team panel and edge arrows still show who is down.
 - A player who closes the tab mid-match holds their seat for 30 s before it is released.

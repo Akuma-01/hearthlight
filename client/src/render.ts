@@ -13,7 +13,8 @@ export interface Scene {
 	dt: number;
 	me: PlayerView | null;
 	mePos: { x: number; y: number };
-	myIndex: number;
+	target?: { x: number; y: number };
+	strides: Map<string, number>;
 	players: PlayerView[];
 	colorOf: (id: string) => string;
 	items: ItemView[];
@@ -34,7 +35,8 @@ export interface Scene {
 interface Flame { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; }
 interface Flake { x: number; y: number; z: number; s: number; }
 
-const VIEW = 1080;
+const VIEW = 950;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const TILT = 0.78;
 const WALL_H = 30;
 const PINE_BASE = 194 / 200;
@@ -82,6 +84,7 @@ export class Renderer {
 
 	setWorld(world: World): void {
 		this.world = world;
+		this.flames.length = 0;
 		this.cabinSprite = this.makeCabin(world);
 		this.wallChunks = [];
 		for (const wl of world.walls) {
@@ -108,7 +111,7 @@ export class Renderer {
 		const world = this.world;
 		ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 		if (!world) {
-			this.drawTitleBackdrop(s);
+			this.drawTitleBackdrop(s.now, s.dt);
 			return;
 		}
 		this.cam.x += (s.mePos.x - this.cam.x) * Math.min(1, s.dt * 10);
@@ -152,6 +155,7 @@ export class Renderer {
 		for (const p of s.players) if (p.s === 'spirit') this.drawSpirit(p, s);
 		this.drawMarks(s);
 		this.drawLabels(s);
+		this.drawIndicators(s);
 		ctx.restore();
 		ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
@@ -185,13 +189,29 @@ export class Renderer {
 	private drawUpright(s: Scene): void {
 		const world = this.world!;
 		const list: { y: number; f: () => void }[] = [];
-		const sway = Math.sin(s.now / 900) * (1 + s.wave * 0.5);
+		const sway = reducedMotion.matches ? 0 : Math.sin(s.now / 900) * (1 + s.wave * 0.5);
 		for (let i = 0; i < world.trees.length; i++) {
 			const t = world.trees[i];
 			if (!this.visible(t.x, t.y, 240)) continue;
 			list.push({ y: t.y, f: () => this.drawPine(t, i, s, sway) });
 		}
 		for (const c of this.wallChunks) if (this.visible((c.x0 + c.x1) / 2, c.y1, 120)) list.push({ y: c.y1, f: () => this.drawWallChunk(c) });
+		const back = world.cabin.y + CONFIG.cabin.wall;
+		for (const offset of [-55, 0, 55]) list.push({ y: back + 1, f: () => {
+			this.upright(world.hearth.x + offset, back);
+			const ctx = this.ctx;
+			ctx.fillStyle = '#301c23';
+			ctx.fillRect(-14, -28, 28, 25);
+			ctx.fillStyle = s.fuel > 0 ? '#ffac39' : '#4b6280';
+			for (const x of [-11, 1]) for (const y of [-25, -15]) ctx.fillRect(x, y, 10, 8);
+			ctx.fillStyle = '#a06032'; ctx.fillRect(-16,-7,32,3);
+			ctx.fillStyle = '#e3f2ff'; ctx.fillRect(-16,-30,32,4);
+			if (s.fuel > 0) {
+				const glow = ctx.createRadialGradient(0,-16,0,0,-16,34);
+				glow.addColorStop(0, '#ffde7a70'); glow.addColorStop(1, '#ff921400');
+				ctx.fillStyle = glow; ctx.fillRect(-34,-50,68,68);
+			}
+		} });
 		for (const p of s.players) if (p.s === 'ok') list.push({ y: p.id === s.me?.id ? s.mePos.y : p.y, f: () => this.drawPlayer(p, s) });
 		for (const l of s.lanterns) list.push({ y: l.y, f: () => this.drawLanternPost(l, s) });
 		list.push({ y: world.hearth.y + 1, f: () => this.drawFlames(s) });
@@ -236,7 +256,11 @@ export class Renderer {
 		for (let k = 1; k < 4; k++) { const y = ay - (up * k) / 4; ctx.moveTo(ax, y); ctx.lineTo(ax + w, y); }
 		ctx.stroke();
 		ctx.fillStyle = '#d9e2ee';
-		ctx.fillRect(ax, ty - up, w, ay - ty);
+		ctx.fillRect(ax, ty - up, w, ay - ty + 1);
+		ctx.fillStyle = '#eef8ff';
+		ctx.beginPath();
+		ctx.ellipse(ax + w / 2, ty - up + 1, w * .53, 3 + Math.sin(c.x0 + c.y0), 0, 0, Math.PI * 2);
+		ctx.fill();
 		ctx.fillStyle = '#9fadc2';
 		ctx.fillRect(ax, ay - up - 1.5, w, 2);
 	}
@@ -296,25 +320,44 @@ export class Renderer {
 		const ctx = this.ctx;
 		const h = this.world!.hearth;
 		const heat = s.fuel / 100;
-		const rate = s.fuel <= 0 ? 0 : 1.5 + heat * 5 + s.feedFlash * 22;
-		for (let i = 0; i < rate * s.dt * 10; i++) {
+		const rate = s.fuel <= 0 || reducedMotion.matches ? 0 : 1 + heat * 3 + s.feedFlash * 12;
+		for (let i = Math.random(); i < rate * s.dt * 10; i++) {
 			const a = Math.random() * Math.PI * 2;
 			const r = Math.random() * (6 + heat * 12);
 			const max = 0.4 + Math.random() * 0.6 * (0.5 + heat);
 			this.flames.push({ x: h.x + Math.cos(a) * r, y: h.y + Math.sin(a) * r * 0.6, vx: (Math.random() - 0.5) * 12, vy: -20 - Math.random() * 40 * (0.4 + heat), life: max, max, size: 3 + Math.random() * 5 * (0.4 + heat) });
 		}
-		if (Math.random() < heat * 0.4) {
+		if (!reducedMotion.matches && Math.random() < heat * 18 * s.dt) {
 			this.flames.push({ x: h.x + (Math.random() - 0.5) * 10, y: h.y, vx: (Math.random() - 0.5) * 50 + s.wave * 8, vy: -60 - Math.random() * 60, life: 1.4, max: 1.4, size: 1.2 });
 		}
 		this.upright(h.x, h.y);
 		ctx.save();
+		if (s.fuel > 0) {
+			const t = reducedMotion.matches ? 0 : s.now / 180;
+			const height = (15 + 38 * heat + s.feedFlash * 12) * (1 + .07 * Math.sin(t * 2));
+			const tongue = (x: number, width: number, length: number, fill: string) => {
+				const bend = Math.sin(t + x) * width * .5;
+				ctx.fillStyle = fill;
+				ctx.beginPath();
+				ctx.moveTo(x - width, 0);
+				ctx.bezierCurveTo(x - width * 1.5, -length * .4, x + bend, -length * .6, x - bend, -length);
+				ctx.bezierCurveTo(x + width, -length * .6, x + width * 1.3, -length * .2, x + width, 0);
+				ctx.quadraticCurveTo(x, length * .4, x - width, 0);
+				ctx.fill();
+			};
+			tongue(-10, 8, height * .72, '#ec5320');
+			tongue(9, 9, height * .55, '#ff761a');
+			tongue(0, 12, height, '#ff9817');
+			tongue(-3, 9, height * .65, '#ffda3b');
+			tongue(2, 6, height * .43, '#fff8ac');
+		}
 		ctx.translate(-h.x, -h.y);
 		ctx.globalCompositeOperation = 'lighter';
 		for (let i = this.flames.length - 1; i >= 0; i--) {
 			const f = this.flames[i];
 			f.life -= s.dt;
 			if (f.life <= 0) { this.flames.splice(i, 1); continue; }
-			f.x += f.vx * s.dt + Math.sin(s.now / 90 + i) * 0.3;
+			f.x += f.vx * s.dt + Math.sin(s.now / 90 + i) * 18 * s.dt;
 			f.y += f.vy * s.dt;
 			const k = f.life / f.max;
 			const col = k > 0.7 ? `rgba(255, 205, 120, ${k * 0.28})` : k > 0.35 ? `rgba(250, 120, 40, ${k * 0.38})` : `rgba(170, 45, 20, ${k * 0.5})`;
@@ -329,89 +372,95 @@ export class Renderer {
 	private drawPlayer(p: PlayerView, s: Scene): void {
 		const ctx = this.ctx;
 		const color = s.colorOf(p.id);
-		const pos = p.id === s.me?.id ? s.mePos : p;
 		const face = s.facing.get(p.id) ?? Math.PI / 2;
 		const fx = Math.cos(face);
-		const fy = Math.sin(face);
-		this.upright(pos.x, pos.y);
-		const items = p.sl.filter((x): x is ItemKind => !!x);
-		const pack = () => items.forEach((it, k) => {
+		const front = Math.sin(face) > -0.4;
+		const step = reducedMotion.matches ? 0 : Math.sin(s.strides.get(p.id) ?? 0);
+		this.upright(p.x, p.y);
+		ctx.save();
+		const oval = (x: number, y: number, rx: number, ry: number, fill: string) => {
+			ctx.fillStyle = fill;
+			ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+		};
+		const leather = '#392330';
+		for (const side of [-1, 1]) {
+			const x = side * (5 + 3 * fx * step);
+			const y = -3 - Math.max(0, step * side * 4);
+			oval(x, y, 4.5, 5, leather);
+			oval(x, y - 4, 4.2, 2, '#c49a6c');
+		}
+		ctx.translate(0, -Math.abs(step) * 2);
+		oval(0, -15, 11, 11, leather);
+		oval(0, -9, 11, 3.5, '#f3d2a2');
+		oval(0, -16, 11, 9.5, color);
+		for (const side of [-1, 1]) {
+			const y = -17 + side * step * 3;
+			oval(side * 10, y, 4.5, 7, color);
+			oval(side * 11, y + 4, 4, 2.5, '#ffddac');
+			oval(side * 11, y + 6, 4, 3.5, leather);
+		}
+		ctx.fillStyle = leather;
+		ctx.fillRect(-9, -14, 18, 2);
+		ctx.fillStyle = '#ffda71';
+		ctx.fillRect(-2, -15, 4, 4);
+		ctx.save();
+		ctx.translate(fx * 1.5, -32);
+		oval(0, 0, 14, 13, leather);
+		oval(0, -1, 13.5, 12.5, color);
+		if (front) {
+			ctx.translate(fx * 3, 0);
+			for (let i = 0; i < 16; i++) {
+				const a = Math.PI * i / 8;
+				oval(10.5 * Math.cos(a), 9.8 * Math.sin(a), 3.3, 3.3, i < 8 ? '#eec89a' : '#fff2d1');
+			}
+			oval(0, 0, 9.6, 9, '#432632');
+			oval(fx, 1, 8, 6.8, '#f0ad77');
+			for (const side of [-1, 1]) {
+				oval(side * 3.6 + fx * 1.6, 0, 1.25, 2.2, '#22172a');
+				oval(side * 5.3 + fx, 3, 1.8, 1, '#d77556');
+			}
+			oval(0, 7, 8.4, 2.7, '#a33835');
+		} else {
+			oval(-3, -7, 7, 4, '#fff4df38');
+			oval(0, 8, 10, 4, '#27152c3b');
+		}
+		ctx.restore();
+		if (!front) {
+			ctx.fillStyle = '#633c30';
+			ctx.beginPath(); ctx.roundRect(-9, -22, 18, 15, 4); ctx.fill();
+			ctx.fillStyle = '#9d5b38'; ctx.fillRect(-8,-21,16,6);
+			ctx.fillStyle = '#eeb653';
+			for (const x of [-6, 3]) ctx.fillRect(x,-18,3,5);
+		}
+		p.sl.forEach((item, i) => {
+			if (!item) return;
 			ctx.save();
-			ctx.translate(-fx * 8 + (k ? 5 : -5), -15 - k * 4);
-			ctx.scale(0.55, 0.55);
-			drawItem(ctx, it, 0, 0, s.now);
+			ctx.translate(front ? (i ? 12 : -12) : 0, -12 - i * 5);
+			ctx.scale(.6, .6);
+			drawItem(ctx, item, 0, 0, s.now);
 			ctx.restore();
 		});
-		if (fy >= 0) pack();
-		ctx.fillStyle = '#2a2230';
-		ctx.fillRect(-6, -7, 4.5, 7);
-		ctx.fillRect(1.5, -7, 4.5, 7);
-		ctx.fillStyle = color;
-		ctx.beginPath();
-		ctx.moveTo(-10, -5);
-		ctx.quadraticCurveTo(-12, -19, -6, -25);
-		ctx.lineTo(6, -25);
-		ctx.quadraticCurveTo(12, -19, 10, -5);
-		ctx.quadraticCurveTo(0, -2, -10, -5);
-		ctx.fill();
-		ctx.fillStyle = 'rgba(10, 12, 24, 0.28)';
-		ctx.beginPath();
-		ctx.moveTo(2, -25);
-		ctx.lineTo(6, -25);
-		ctx.quadraticCurveTo(12, -19, 10, -5);
-		ctx.quadraticCurveTo(6, -3.4, 2, -3.2);
-		ctx.closePath();
-		ctx.fill();
-		ctx.fillStyle = 'rgba(30, 20, 14, 0.5)';
-		ctx.fillRect(-10.6, -12, 21.2, 2.4);
-		ctx.fillStyle = '#6b4a35';
-		ctx.beginPath();
-		ctx.arc(0, -30, 8.2, 0, Math.PI * 2);
-		ctx.fill();
-		if (fy > -0.4) {
-			const ox = fx * 3.2;
-			ctx.fillStyle = '#efe2cf';
-			ctx.beginPath();
-			ctx.ellipse(ox, -29.5, 5.6, 5.3, 0, 0, Math.PI * 2);
-			ctx.fill();
-			ctx.fillStyle = '#f2cfae';
-			ctx.beginPath();
-			ctx.ellipse(ox * 1.15, -29, 3.8, 3.8, 0, 0, Math.PI * 2);
-			ctx.fill();
-			ctx.fillStyle = '#2a1d14';
-			ctx.fillRect(ox * 1.25 - 2.3, -30.2, 1.4, 1.7);
-			ctx.fillRect(ox * 1.25 + 0.9, -30.2, 1.4, 1.7);
-		} else {
-			ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-			ctx.beginPath();
-			ctx.arc(-2, -32, 4, 0, Math.PI * 2);
-			ctx.fill();
-		}
-		if (fy < 0) pack();
+		ctx.restore();
 	}
 
 	private drawDowned(p: PlayerView, s: Scene): void {
 		const ctx = this.ctx;
-		const color = s.colorOf(p.id);
-		const pos = p.id === s.me?.id ? s.mePos : p;
-		const r = CONFIG.playerRadius;
+		const rescuer = s.players.find(other => other.id === p.draggedBy);
 		ctx.save();
-		ctx.translate(pos.x, pos.y);
-		ctx.fillStyle = '#2c3646';
-		ctx.beginPath();
-		ctx.ellipse(0, 0, r * 1.3, r * 0.75, 0.4, 0, Math.PI * 2);
-		ctx.fill();
-		ctx.strokeStyle = color;
-		ctx.lineWidth = 3;
-		ctx.beginPath();
-		ctx.ellipse(0, 0, r * 0.9, r * 0.4, 0.4, 0, Math.PI * 2);
-		ctx.stroke();
-		const frac = Math.max(0, p.dt / CONFIG.downed.bleedout);
-		ctx.strokeStyle = `rgba(255, 107, 87, ${0.5 + 0.5 * Math.sin(s.now / 160)})`;
-		ctx.lineWidth = 2;
-		ctx.beginPath();
-		ctx.arc(0, 0, r * 2.1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
-		ctx.stroke();
+		ctx.translate(p.x, p.y);
+		if (rescuer) {
+			ctx.strokeStyle = '#ffd783';
+			ctx.lineWidth = 3;
+			ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(rescuer.x - p.x, rescuer.y - p.y); ctx.stroke();
+		}
+		ctx.rotate(.35);
+		ctx.fillStyle = '#282137'; ctx.fillRect(-18, -7, 15, 14);
+		ctx.fillStyle = s.colorOf(p.id);
+		ctx.beginPath(); ctx.roundRect(-12,-10,23,20,7); ctx.fill();
+		ctx.fillStyle = '#ffe1b1';
+		ctx.beginPath(); ctx.arc(11,0,11,0,Math.PI*2); ctx.fill();
+		ctx.fillStyle = '#66382d';
+		ctx.beginPath(); ctx.arc(11,0,7,0,Math.PI*2); ctx.fill();
 		ctx.restore();
 	}
 
@@ -510,8 +559,8 @@ export class Renderer {
 		const ty = (y: number, lift = 0) => ((y - this.cam.y) * TILT - lift) * k + H / 2;
 		d.globalCompositeOperation = 'source-over';
 		d.clearRect(0, 0, W, H);
-		const base = s.phase === 'prep' ? 0.9 : 0.965;
-		d.fillStyle = `rgba(3, 5, 12, ${base})`;
+		const base = s.phase === 'won' ? 0.26 : s.phase === 'wave' ? 0.86 : 0.77;
+		d.fillStyle = `rgba(2, 19, 47, ${base})`;
 		d.fillRect(0, 0, W, H);
 		d.globalCompositeOperation = 'destination-out';
 		const hole = (x: number, y: number, r: number, strength = 1, lift = 0) => {
@@ -582,7 +631,7 @@ export class Renderer {
 		if (s.fuel > 0 && !(s.gust === 'active' && !s.inCabin)) {
 			const r = lightRadius(s.fuel) * this.flicker;
 			const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, r);
-			const a = 0.12 + (s.fuel / 100) * 0.16 + s.feedFlash * 0.2;
+			const a = 0.08 + (s.fuel / 100) * 0.10 + s.feedFlash * 0.14;
 			g.addColorStop(0, `rgba(255, 170, 80, ${a * 1.6})`);
 			g.addColorStop(0.35, `rgba(255, 130, 50, ${a})`);
 			g.addColorStop(1, 'rgba(255, 100, 30, 0)');
@@ -590,6 +639,11 @@ export class Renderer {
 			ctx.beginPath();
 			ctx.arc(h.x, h.y, r, 0, Math.PI * 2);
 			ctx.fill();
+			ctx.beginPath();
+			ctx.arc(h.x, h.y, lightRadius(s.fuel), 0, Math.PI * 2);
+			ctx.lineWidth = 1.3;
+			ctx.strokeStyle = '#ffbd635c';
+			ctx.stroke();
 		}
 		for (const l of s.lanterns) {
 			const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r);
@@ -660,10 +714,50 @@ export class Renderer {
 		}
 	}
 
+	private drawIndicators(s: Scene): void {
+		const ctx = this.ctx;
+		if (s.target) {
+			this.upright(s.target.x, s.target.y);
+			const radius = s.target === this.world!.hearth ? 39 : 19;
+			ctx.strokeStyle = '#ffdc78';
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			ctx.ellipse(0, 0, radius, radius * TILT, 0, 0, Math.PI * 2);
+			ctx.stroke();
+			ctx.translate(0, -radius * 1.5 + (reducedMotion.matches ? 0 : 3 * Math.sin(s.now / 230)));
+			ctx.fillStyle = '#ffcf59';
+			ctx.strokeStyle = '#65371b';
+			ctx.beginPath();
+			ctx.moveTo(-8, -7); ctx.lineTo(8, -7); ctx.lineTo(0, 2);
+			ctx.closePath(); ctx.stroke(); ctx.fill();
+		}
+		for (const p of s.players) {
+			if (p.s === 'downed') {
+				this.upright(p.x, p.y, 32);
+				const progress = p.reviveProgress || 0;
+				ctx.fillStyle = '#101d32';
+				ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill();
+				ctx.strokeStyle = progress ? '#8af6c1' : '#ff846f';
+				ctx.lineWidth = 3;
+				ctx.beginPath();
+				ctx.arc(0, 0, 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (progress || p.dt / CONFIG.downed.bleedout));
+				ctx.stroke();
+				ctx.fillStyle = ctx.strokeStyle;
+				ctx.fillRect(-2, -6, 4, 12); ctx.fillRect(-6, -2, 12, 4);
+			} else if (p.id === s.me?.id && p.s === 'ok') {
+				this.upright(p.x, p.y, 51);
+				ctx.strokeStyle = '#142039';
+				ctx.lineWidth = 5;
+				ctx.beginPath(); ctx.moveTo(-5,-4); ctx.lineTo(0,0); ctx.lineTo(5,-4); ctx.stroke();
+				ctx.strokeStyle = '#fff4cc'; ctx.lineWidth = 3; ctx.stroke();
+			}
+		}
+	}
+
 	private drawLabels(s: Scene): void {
 		const ctx = this.ctx;
 		for (const p of s.players) {
-			if (p.id === s.me?.id) continue;
+			if (p.id === s.me?.id || !this.visible(p.x, p.y, -34)) continue;
 			this.upright(p.x, p.y);
 			ctx.font = "700 11px 'Barlow Condensed', sans-serif";
 			ctx.textBaseline = 'middle';
@@ -702,19 +796,20 @@ export class Renderer {
 
 	// ------------------------------------------------------------ screen effects
 
-	private drawSnow(s: Scene): void {
+	private drawSnow(s: Pick<Scene, "phase" | "wave" | "gust" | "now" | "dt">): void {
 		const ctx = this.ctx;
 		const intensity = s.phase === 'wave' ? 0.35 + s.wave * 0.12 : s.phase === 'lull' ? 0.25 : 0.18;
 		const gust = s.gust === 'active' ? 1 : s.gust === 'warning' ? 0.5 : 0;
-		const count = Math.floor(this.flakes.length * Math.min(1, intensity + gust * 0.6));
+		const count = Math.floor((reducedMotion.matches ? 100 : this.flakes.length) * Math.min(1, intensity + gust * 0.6));
 		const windX = 0.04 + s.wave * 0.025 + gust * 0.35;
 		const fall = 0.05 + gust * 0.03;
 		ctx.save();
 		ctx.fillStyle = 'rgba(235, 242, 255, 0.85)';
 		for (let i = 0; i < count; i++) {
 			const f = this.flakes[i];
-			f.x += (windX * f.z + Math.sin(s.now / 700 + i) * 0.004) * s.dt;
-			f.y += fall * f.z * s.dt * 2;
+			const speed = reducedMotion.matches ? 0 : s.dt;
+			f.x += (windX * f.z + Math.sin(s.now / 700 + i) * 0.013) * speed;
+			f.y += fall * f.z * speed * 2;
 			f.x = ((f.x % 1) + 1) % 1;
 			f.y = ((f.y % 1) + 1) % 1;
 			const px = ((f.x * this.w - this.cam.x * this.zoom * f.z * 0.3) % this.w + this.w) % this.w;
@@ -722,7 +817,9 @@ export class Renderer {
 			const size = (0.6 + f.s * 1.6) * f.z;
 			ctx.globalAlpha = 0.35 + f.z * 0.5;
 			if (gust > 0.4) {
-				ctx.fillRect(px, py, size * 9 * gust, size * 0.8);
+				ctx.beginPath();
+				ctx.ellipse(px, py, size * 8 * gust, size * 0.48, 0.17 + 0.1 * f.s, 0, Math.PI * 2);
+				ctx.fill();
 			} else {
 				ctx.beginPath();
 				ctx.arc(px, py, size, 0, Math.PI * 2);
@@ -793,11 +890,12 @@ export class Renderer {
 			const ky = (this.h / 2 - m) / Math.abs(Math.sin(ang) || 1e-6);
 			const k = Math.min(kx, ky);
 			const ax = cx + Math.cos(ang) * k;
-			const ay = cy + Math.sin(ang) * k;
+			const edgeY = cy + Math.sin(ang) * k;
+			const ay = Math.max(115, Math.min(this.h - 144, edgeY));
 			ctx.save();
 			ctx.translate(ax, ay);
 			ctx.fillStyle = t.color;
-			ctx.globalAlpha = t.urgent ? 0.6 + 0.4 * Math.sin(s.now / 140) : 0.9;
+			ctx.globalAlpha = t.urgent && !reducedMotion.matches ? 0.6 + 0.4 * Math.sin(s.now / 140) : 0.9;
 			ctx.save();
 			ctx.rotate(ang);
 			ctx.beginPath();
@@ -811,7 +909,7 @@ export class Renderer {
 			const dist = Math.round(Math.hypot(t.x - s.mePos.x, t.y - s.mePos.y) / 10) * 10;
 			const text = `${t.label} ${dist}m`.toUpperCase();
 			const tw = ctx.measureText(text).width + 10;
-			const lx = -Math.cos(ang) * 34;
+			const lx = Math.max(tw / 2 + 4 - ax, Math.min(this.w - tw / 2 - 4 - ax, -Math.cos(ang) * 34));
 			const ly = -Math.sin(ang) * 24;
 			ctx.globalAlpha = 0.92;
 			ctx.fillStyle = '#1d1e24';
@@ -822,35 +920,11 @@ export class Renderer {
 		}
 	}
 
-	private drawTitleBackdrop(s: Scene): void {
+	drawTitleBackdrop(now: number, dt: number): void {
 		const ctx = this.ctx;
-		ctx.fillStyle = '#05070d';
-		ctx.fillRect(0, 0, this.w, this.h);
-		const cx = this.w / 2;
-		const cy = this.h * 0.72;
-		const r = Math.min(this.w, this.h) * 0.55 * this.flicker;
-		this.flickerTarget += (Math.random() - 0.5) * 0.08;
-		this.flickerTarget = Math.max(0.93, Math.min(1.05, this.flickerTarget));
-		this.flicker += (this.flickerTarget - this.flicker) * 0.2;
-		const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-		g.addColorStop(0, 'rgba(255, 150, 60, 0.35)');
-		g.addColorStop(0.4, 'rgba(160, 60, 20, 0.15)');
-		g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-		ctx.fillStyle = g;
-		ctx.fillRect(0, 0, this.w, this.h);
-		const rand = mulberry32(7);
-		for (let i = 0; i < 40; i++) {
-			const x = rand() * this.w;
-			const y = this.h * (0.55 + rand() * 0.5);
-			const sz = 30 + rand() * 60;
-			ctx.globalAlpha = 0.5 + rand() * 0.5;
-			ctx.drawImage(this.treeSprites[i % this.treeSprites.length], x - sz / 2, y - sz * 1.5, sz, sz * 1.56);
-		}
-		ctx.globalAlpha = 1;
-		ctx.fillStyle = 'rgba(3, 5, 12, 0.55)';
-		ctx.fillRect(0, 0, this.w, this.h);
-		this.cam.x = 0; this.cam.y = 0;
-		this.drawSnow({ ...s, phase: 'wave', wave: 2, gust: 'none' });
+		ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+		ctx.clearRect(0, 0, this.w, this.h);
+		if (!reducedMotion.matches) this.drawSnow({ now, dt: dt * 0.45, wave: 0, phase: 'prep', gust: 'none' });
 	}
 
 	// ------------------------------------------------------------ sprites
@@ -899,49 +973,32 @@ export class Renderer {
 		g.fillRect(cx - 6, 150, 12, 44);
 		g.fillStyle = '#26180f';
 		g.fillRect(cx + 1, 150, 5, 44);
-		const greens = [[16, 54, 43], [20, 64, 50], [25, 75, 57], [31, 88, 65]];
-		for (let i = 0; i < 4; i++) {
-			const base = 170 - i * 35 + (rand() - 0.5) * 4;
-			const half = 60 - i * 12 - rand() * 4;
-			const apex = base - 62 - (i === 3 ? 12 : 0);
-			const ax = cx + (rand() - 0.5) * 5;
-			const rgb = greens[i];
-			const shade = (k: number) => `rgb(${rgb.map((v) => Math.min(255, Math.round(v * k))).join(',')})`;
-			const n = 6;
-			const bottom: [number, number][] = [];
-			for (let j = 0; j <= n; j++) bottom.push([cx - half + (2 * half * j) / n, base + (j % 2 ? -7 : 4) + rand() * 3]);
-			for (let j = 0; j < n; j++) {
-				const a = bottom[j];
-				const b = bottom[j + 1];
-				const mid = ((a[0] + b[0]) / 2 - cx) / half;
-				g.fillStyle = shade(1.3 - (mid + 1) * 0.36 + (j % 2 ? 0.06 : -0.05));
-				g.beginPath();
-				g.moveTo(ax, apex);
-				g.lineTo(a[0], a[1]);
-				g.lineTo(b[0], b[1]);
-				g.closePath();
-				g.fill();
-				g.strokeStyle = g.fillStyle;
-				g.lineWidth = 0.8;
-				g.stroke();
-			}
-			g.fillStyle = 'rgba(238, 244, 252, 0.93)';
-			const t = base - apex;
-			g.beginPath();
-			g.moveTo(ax, apex);
-			g.lineTo(ax - half * 0.5, apex + t * 0.52);
-			g.lineTo(ax - half * 0.34, apex + t * 0.44);
-			g.lineTo(ax - half * 0.18, apex + t * 0.56);
-			g.lineTo(ax - half * 0.04, apex + t * 0.4);
-			g.lineTo(ax + half * 0.1, apex + t * 0.28);
-			g.closePath();
-			g.fill();
-			for (let j = 0; j <= n; j += 2) {
-				const [x, y] = bottom[j];
-				if (x > cx + half * 0.35) continue;
-				g.beginPath();
-				g.ellipse(x + 4, y - 3, 7, 2.4, -0.25, 0, Math.PI * 2);
-				g.fill();
+		// Overlapping boughs, each with a shaded underside and a snow cap.
+		for (let layer = 0; layer < 5; layer++) {
+			const y = 171 - layer * 31;
+			const half = 59 - layer * 10 + rand() * 3;
+			const apex = y - 53;
+			for (const side of [-1, 1]) {
+				g.save();
+				g.translate(cx, 0);
+				g.scale(side, 1);
+				for (let branch = 0; branch < 4; branch++) {
+					const w = half * (1 - branch * .24);
+					const bottom = y + rand() * 8 + branch * 1.8;
+					const bough = (drop: number, fill: string) => {
+						g.fillStyle = fill;
+						g.beginPath();
+						g.moveTo(-2, apex);
+						g.quadraticCurveTo(w * .45, y - 19, w, bottom - drop);
+						g.quadraticCurveTo(w * .72, bottom + 4 - drop, -2, bottom - 14 - drop);
+						g.fill();
+					};
+					bough(0, '#10283b');
+					bough(5, side === 1 ? '#174058' : '#215564');
+					bough(13, side === 1 ? '#6084ab' : '#91b3d3');
+					bough(17, side === 1 ? '#99b9d5' : '#e1f1f8');
+				}
+				g.restore();
 			}
 		}
 		return c;
@@ -964,21 +1021,46 @@ export class Renderer {
 			const off = ((y / 14) % 3) * 30;
 			for (let x = cabin.x + 20 + off; x < cabin.x + cabin.w; x += 90) { g.beginPath(); g.moveTo(x, y - 14); g.lineTo(x, y); g.stroke(); }
 		}
-		g.fillStyle = 'rgba(120, 40, 30, 0.55)';
-		g.fillRect(world.hearth.x - 40, world.hearth.y + 30, 80, 34);
-		g.strokeStyle = 'rgba(200, 150, 90, 0.4)';
-		g.strokeRect(world.hearth.x - 36, world.hearth.y + 34, 72, 26);
+		const random = mulberry32(world.seed);
+		for (let i = 0; i < 180; i++) {
+			g.fillStyle = random() < .5 ? '#ffc6771f' : '#140c1536';
+			g.fillRect(cabin.x + random() * (cabin.w - 20), cabin.y + random() * cabin.h, 4 + random() * 16, 1);
+		}
+		const { x, y } = world.hearth;
+		for (let i = 0; i < 3; i++) {
+			g.fillStyle = '#3d2825';
+			g.fillRect(x - 30 - i * 2, cabin.y + cabin.h + i * 8, 60 + i * 4, 9);
+			g.fillStyle = '#885539';
+			g.fillRect(x - 30 - i * 2, cabin.y + cabin.h + i * 8, 60 + i * 4, 5);
+		}
+		g.fillStyle = '#852c2d';
+		g.fillRect(x - 42, y + 32, 84, 41);
+		g.strokeStyle = '#e9995d';
+		g.strokeRect(x - 39, y + 35, 78, 35);
+		for (let offset = -30; offset <= 30; offset += 15) {
+			g.save();
+			g.translate(x + offset, y + 52);
+			g.rotate(Math.PI / 4);
+			g.strokeRect(-4,-4,8,8);
+			g.restore();
+		}
 		g.fillStyle = '#6a625c';
 		for (let i = 0; i < 12; i++) {
 			const a = (i / 12) * Math.PI * 2;
 			g.beginPath();
+			g.fillStyle = i % 2 ? '#79717a' : '#534754';
 			g.arc(world.hearth.x + Math.cos(a) * 28, world.hearth.y + Math.sin(a) * 28, 7, 0, Math.PI * 2);
+			g.strokeStyle = '#33212d'; g.stroke();
 			g.fill();
 		}
 		g.fillStyle = '#5a3a22';
 		g.fillRect(cabin.x + 18, cabin.y + 18, 30, 22);
 		g.strokeStyle = '#2a1a10';
 		g.strokeRect(cabin.x + 18, cabin.y + 18, 30, 22);
+		g.fillStyle = '#c78a41';
+		for (const offset of [22,40]) g.fillRect(cabin.x + offset, cabin.y + 18, 3, 22);
+		g.fillStyle = '#29181b'; g.fillRect(cabin.x + 18, cabin.y + 29, 30, 2);
+		g.fillStyle = '#ffcb58'; g.fillRect(cabin.x + 30, cabin.y + 27, 6, 6);
 		g.fillStyle = '#2e1d11';
 		for (const wl of walls) g.fillRect(wl.x - 1, wl.y - 1, wl.w + 2, wl.h + 2);
 		return c;

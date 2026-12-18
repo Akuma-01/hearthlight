@@ -31,6 +31,8 @@ export interface PlayerView {
 	d: boolean;
 	b: boolean;
 	dt: number;
+	reviveProgress?: number;
+	draggedBy?: string;
 	c: number;
 	on: boolean;
 }
@@ -46,6 +48,7 @@ export interface Snapshot {
 	wave: number;
 	timeLeft: number;
 	fuel: number;
+	relightSeconds?: number;
 	pulseCd: number;
 	flares: number;
 	gust: 'none' | 'warning' | 'active';

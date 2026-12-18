@@ -25,19 +25,24 @@ let snap: Snapshot | null = null;
 let order: string[] = [];
 const marks: Mark[] = [];
 const pulses: Pulse[] = [];
+const strides = new Map<string, number>();
 const facing = new Map<string, number>();
 const lastPos = new Map<string, { x: number; y: number }>();
 let feedFlash = 0;
 let serverPrompt: { text: string; until: number } | null = null;
-let reconnecting = false;
+let reconnectDeadline: number | null = null;
 let fedOnce = false;
-let pickedOnce = false;
+let endTimer = 0;
 let botChoice = 2;
 let aiming = false;
 let mouse = { x: 0, y: 0 };
-const attractWorld = buildWorld(11);
-renderer.setWorld(attractWorld);
-const attractItems = [0, 1, 2, 3, 4].map((i) => ({ id: -i - 1, k: (i === 4 ? 'coal' : 'wood') as ItemKind, x: attractWorld.door.x - 50 + i * 26, y: attractWorld.door.y + 46 + (i % 2) * 14 }));
+function mute(value: boolean): void {
+	audio.setMuted(value);
+	$('sound').setAttribute('aria-pressed', String(value));
+	localStorage.setItem('hl-muted', String(value));
+}
+mute(localStorage.getItem('hl-muted') === 'true');
+$('sound').onclick = () => mute(!audio.muted);
 
 // ------------------------------------------------------------ title
 
@@ -58,22 +63,25 @@ $('bots-up').onclick = () => { setBots(botChoice + 1); localStorage.setItem('hl-
 let lobbyBots = 0;
 $('lobby-bots-down').onclick = () => net.send({ t: 'bots', count: Math.max(0, lobbyBots - 1) });
 $('lobby-bots-up').onclick = () => net.send({ t: 'bots', count: Math.min(3, lobbyBots + 1) });
-$('join-open').onclick = () => {
-	$('join-sub').classList.remove('hidden');
-	codeInput.focus();
-};
-if (urlCode) $('join-sub').classList.remove('hidden');
+function expandJoin(open: boolean): void {
+	$('join-sub').classList.toggle('hidden', !open);
+	$('join-open').setAttribute('aria-expanded', String(open));
+	if (open) codeInput.focus();
+}
+$('join-open').onclick = () => expandJoin($('join-sub').classList.contains('hidden'));
+if (urlCode) expandJoin(true);
 
 const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>('#menu .menu-item')];
 function selectMenu(el: HTMLElement): void { for (const m of menuItems()) m.classList.toggle('selected', m === el); }
-for (const m of menuItems()) m.addEventListener('mouseenter', () => selectMenu(m));
+for (const m of menuItems()) m.addEventListener('focus', () => selectMenu(m));
 if (urlCode) selectMenu($('join-open'));
 addEventListener('keydown', (e) => {
 	if (screen !== 'title' || (e.target as HTMLElement).tagName === 'INPUT') return;
 	const items = menuItems();
 	const i = items.findIndex((m) => m.classList.contains('selected'));
-	if (e.key === 'ArrowDown') { selectMenu(items[(i + 1) % items.length]); e.preventDefault(); }
-	if (e.key === 'ArrowUp') { selectMenu(items[(i + items.length - 1) % items.length]); e.preventDefault(); }
+	if (e.key === 'Enter' && e.target instanceof Element && e.target.matches('button,summary')) return;
+	if (e.key === 'ArrowDown') { items[(i + 1) % items.length].focus(); e.preventDefault(); }
+	if (e.key === 'ArrowUp') { items[(i + items.length - 1) % items.length].focus(); e.preventDefault(); }
 	if (e.key === 'ArrowLeft' && i === 0) setBots(botChoice - 1);
 	if (e.key === 'ArrowRight' && i === 0) setBots(botChoice + 1);
 	if (e.key === 'Enter' && i >= 0) items[i].click();
@@ -115,7 +123,10 @@ $('join').onclick = async () => {
 		net.send({ t: 'join', code: c, name: playerName(), token: sessionStorage.getItem(`hl-token-${c}`) ?? undefined });
 	} catch { titleError('Could not reach the server. Try again in a moment.'); }
 };
-codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('join').click(); });
+codeInput.addEventListener('keydown', (e) => {
+	if (e.key === 'Enter') { e.preventDefault(); $('join').click(); }
+	if (e.key === 'Escape') { expandJoin(false); $('join-open').focus(); }
+});
 
 $('ready').onclick = () => {
 	const btn = $<HTMLButtonElement>('ready');
@@ -150,7 +161,7 @@ async function loadHistory(): Promise<void> {
 			const a = document.createElement('span');
 			a.textContent = `${r.teamSize - r.bots} ${r.teamSize - r.bots === 1 ? 'player' : 'players'}${r.bots ? ` + ${r.bots} bot${r.bots > 1 ? 's' : ''}` : ''}`;
 			const b = document.createElement('span');
-			b.textContent = r.result === 'won' ? 'saw the dawn' : `fell in wave ${r.wavesSurvived + 1}`;
+			b.textContent = r.result === 'won' ? 'saw the dawn' : `${r.wavesSurvived} ${r.wavesSurvived === 1 ? 'wave' : 'waves'} cleared`;
 			if (r.result === 'won') b.className = 'won';
 			row.append(a, b);
 			box.appendChild(row);
@@ -161,33 +172,45 @@ void loadHistory();
 
 // ------------------------------------------------------------ network
 
-net.onStatus = (s) => {
-	if (s === 'closed' && (screen === 'game' || screen === 'lobby') && !reconnecting) void reconnect();
+net.onStatus = (status, closeCode) => {
+	if (status !== 'closed' || screen === 'title') return;
+	if (closeCode === 4000) {
+		// Another tab now owns the seat. Retrying would disconnect it in turn.
+		location.href = '/';
+		return;
+	}
+	if (reconnectDeadline === null) {
+		reconnectDeadline = window.setTimeout(() => {
+			net.close();
+			location.href = '/';
+		}, 30_000);
+		$('net').textContent = 'Connection lost. Reconnecting...';
+		void reconnect();
+	} else {
+		window.setTimeout(reconnect, 1500);
+	}
 };
 
 async function reconnect(): Promise<void> {
-	reconnecting = true;
-	const started = Date.now();
-	while (Date.now() - started < 30_000) {
-		$('net').textContent = 'Connection lost. Reconnecting...';
-		try {
-			await net.connect();
-			net.send({ t: 'join', code, name: playerName(), token });
-			reconnecting = false;
-			$('net').textContent = '';
-			return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 1500));
-		}
+	if (reconnectDeadline === null) return;
+	try {
+		await net.connect();
+		net.send({ t: 'join', code, name: playerName(), token });
+	} catch {
+		// The socket's close event schedules the next attempt.
 	}
-	reconnecting = false;
-	$('net').textContent = 'Could not reconnect.';
-	setTimeout(() => { location.href = '/'; }, 2500);
 }
 
 net.onMessage = (msg: ServerMsg) => {
 	switch (msg.t) {
 		case 'welcome':
+			if (reconnectDeadline !== null) {
+				clearTimeout(reconnectDeadline);
+				reconnectDeadline = null;
+				$('net').textContent = '';
+				snap = null;
+				if (!msg.solo) show('lobby');
+			}
 			myId = msg.playerId;
 			code = msg.code;
 			solo = msg.solo;
@@ -205,19 +228,31 @@ net.onMessage = (msg: ServerMsg) => {
 			marks.length = 0;
 			pulses.length = 0;
 			fedOnce = false;
-			pickedOnce = false;
+			serverPrompt = null;
+			feedFlash = 0;
+			facing.clear();
+			strides.clear();
+			lastPos.clear();
+			keys.clear();
+			togglePing(false);
+			clearTimeout(endTimer);
+			$('banner').classList.remove('show');
+			$('toasts').replaceChildren();
 			show('game');
 			break;
 		case 'snapshot': onSnapshot(msg); break;
 		case 'event': onEvent(msg.e); break;
 		case 'director':
-			banner(`"${msg.reason}"`, `${modName(msg.modifier)}  ·  the storm reads you as ${msg.mood}`, 6500, true);
+			banner(msg.reason, `Next wave · ${modName(msg.modifier)}`, 7000,
+				`Blizzard Director · ${msg.source === 'bedrock' ? 'Amazon Bedrock' : 'Local rules'} · ${msg.mood}`);
 			break;
 		case 'ended': showEnd(msg); break;
 		case 'error':
 			if (screen === 'title') titleError(msg.message);
 			else toast(msg.message);
-			if (msg.code === 'no_room' && screen !== 'title') setTimeout(() => { location.href = '/'; }, 2000);
+			if (reconnectDeadline !== null || (msg.code === 'no_room' && screen !== 'title')) {
+				setTimeout(() => { location.href = '/'; }, 2000);
+			}
 			break;
 	}
 };
@@ -247,7 +282,11 @@ function renderLobby(msg: Extract<ServerMsg, { t: 'lobby' }>): void {
 	lobbyBots = msg.bots;
 	$('lobby-bots-value').textContent = String(msg.bots);
 	$('lobby-bots').classList.toggle('hidden', msg.hostId !== myId);
-	if (screen === 'end' && !solo) show('lobby');
+	if (!solo && (screen === 'end' || snap?.phase === 'lost' || snap?.phase === 'won')) {
+		clearTimeout(endTimer);
+		snap = null;
+		show('lobby');
+	}
 }
 
 function onSnapshot(s: Snapshot): void {
@@ -266,20 +305,23 @@ const colorOf = (id: string) => PLAYER_COLORS[Math.max(0, order.indexOf(id)) % 4
 function onEvent(e: ServerEvent): void {
 	const now = performance.now();
 	switch (e.kind) {
-		case 'pickup': if (e.by === myId) { audio.pickup(); pickedOnce = true; } break;
+		case 'pickup': if (e.by === myId) { audio.pickup(); } break;
 		case 'feed':
 			feedFlash = e.item === 'coal' ? 1 : 0.6;
 			audio.feed(e.item === 'coal');
-			if (e.by === myId) fedOnce = true;
-			if (e.item === 'coal') toast(`${nameOf(e.by)} fed the fire coal (+${e.amount})`);
+			if (e.by === myId) {
+				fedOnce = true;
+				toast(e.amount ? `+${e.amount} fuel · ${ITEM_NAMES[e.item]}` : 'Hearth already full', 'good');
+			} else if (e.item === 'coal') toast(`${nameOf(e.by)} fed the fire coal (+${e.amount})`);
 			break;
 		case 'downed':
+			if (e.who === myId) togglePing(false);
 			audio.downed();
 			toast(e.who === myId ? 'You collapsed in the snow' : `${nameOf(e.who)} is down! Drag them into the light`, 'bad');
 			break;
 		case 'revived':
 			audio.revived();
-			if (e.by) toast(`${nameOf(e.by)} saved ${nameOf(e.who)}`, 'good');
+			toast(e.by ? `${nameOf(e.by)} saved ${nameOf(e.who)}` : `${nameOf(e.who)} is back on their feet`, 'good');
 			break;
 		case 'lost': toast(e.who === myId ? 'You are a spirit until the lull' : `${nameOf(e.who)} was lost to the storm`, 'bad'); break;
 		case 'pulse': pulses.push({ x: e.x, y: e.y, angle: e.angle, at: now }); audio.bell(); break;
@@ -312,12 +354,12 @@ addEventListener('keydown', (e) => {
 		togglePing(false);
 		return;
 	}
-	if (k === 'q') { togglePing(!pingOpen); return; }
+	if (k === 'q') { if (snap?.players.find(p => p.id === myId)?.s !== 'downed') togglePing(!pingOpen); return; }
 	if (k === 'escape') { togglePing(false); return; }
 	if (k === '1' || k === '2') net.send({ t: e.shiftKey ? 'drop' : 'use', slot: (Number(k) - 1) as 0 | 1 });
 	if (k === '!') net.send({ t: 'drop', slot: 0 });
 	if (k === '@') net.send({ t: 'drop', slot: 1 });
-	if (k === 'm') audio.setMuted(!audio.muted);
+	if (k === 'm') mute(!audio.muted);
 	if (k === ' ') firePulse();
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
@@ -335,6 +377,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#ping-menu button'
 
 function firePulse(): void {
 	if (!meInCabin()) { toast('The Hearth Pulse can only be fired from inside the cabin.'); return; }
+	if (snap && snap.fuel <= CONFIG.pulse.cost) { toast('Add fuel before using the pulse.'); return; }
 	if (snap && snap.pulseCd > 0) { toast(`Pulse ready in ${snap.pulseCd}s`); return; }
 	net.send({ t: 'pulse', angle: renderer.screenToWorldAngle(mouse.x, mouse.y) });
 }
@@ -361,16 +404,21 @@ function show(next: typeof screen): void {
 	screen = next;
 	$('title').classList.toggle('hidden', next !== 'title');
 	$('lobby').classList.toggle('hidden', next !== 'lobby');
-	$('hud').classList.toggle('hidden', next !== 'game' && next !== 'end');
+	$('hud').classList.toggle('hidden', next !== 'game');
 	$('end').classList.toggle('hidden', next !== 'end');
 	if (next === 'lobby') { const b = $<HTMLButtonElement>('ready'); b.dataset.ready = '0'; b.textContent = "I'm ready"; }
 }
 
 let bannerTimer = 0;
-function banner(text: string, sub: string, ms: number, quote = false): void {
+function banner(text: string, sub: string, ms: number, source?: string): void {
 	const el = $('banner');
 	el.textContent = text;
-	el.classList.toggle('quote', quote);
+	el.classList.toggle('quote', !!source);
+	if (source) {
+		const heading = document.createElement('strong');
+		heading.textContent = source;
+		el.prepend(heading);
+	}
 	const small = document.createElement('small');
 	small.textContent = sub;
 	el.appendChild(small);
@@ -412,7 +460,7 @@ function fillSegs(segs: HTMLElement[], value: number): void {
 function updateHud(me: PlayerView | null): void {
 	if (!snap) return;
 	const s = snap;
-	$('phase-label').textContent = s.phase === 'prep' ? 'Gather before the storm' : s.phase === 'wave' ? `Wave ${s.wave} of 5` : s.phase === 'lull' ? 'The lull' : s.phase === 'won' ? 'Dawn' : 'The fire is out';
+	$('phase-label').textContent = s.phase === 'prep' ? 'Gather before the storm' : s.phase === 'wave' ? `Wave ${s.wave} of 5` : s.phase === 'lull' ? 'The lull' : s.phase === 'won' ? 'Dawn' : 'Night’s end';
 	const t = Math.ceil(s.timeLeft);
 	const timer = $('timer');
 	timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -444,8 +492,8 @@ function updateHud(me: PlayerView | null): void {
 	renderActions(me);
 	const prompt = promptText(me);
 	const bubble = $('prompt');
-	bubble.textContent = prompt;
-	bubble.classList.toggle('warn', /freezing|dying|down\b/i.test(prompt));
+	if (bubble.textContent !== prompt) bubble.textContent = prompt;
+	bubble.classList.toggle('warn', /freezing|dying|relight|down\b/i.test(prompt));
 }
 
 let lastTeam = '';
@@ -486,20 +534,21 @@ function renderActions(me: PlayerView | null): void {
 	if (me && snap && world && me.s === 'ok') {
 		const near = (x: number, y: number, r: number) => Math.hypot(x - me.x, y - me.y) < r;
 		const hasFuel = me.sl.some((k) => k === 'wood' || k === 'coal');
-		const downed = snap.players.find((p) => p.s === 'downed' && p.id !== me.id && near(p.x, p.y, CONFIG.interactRange * 1.5));
-		const item = me.sl.includes(null) ? snap.items.find((it) => near(it.x, it.y, CONFIG.interactRange)) : undefined;
+		const downed = closest(me, snap.players.filter(p => p.s === 'downed' && !p.draggedBy), CONFIG.interactRange);
+		const flareTarget = closest(me, snap.players.filter(p => p.s === 'downed'), CONFIG.interactRange * 1.5);
+		const item = me.sl.includes(null) ? closest(me, snap.items, CONFIG.interactRange) : undefined;
 		if (me.d) list.push({ key: 'E', label: 'Let go', hot: true });
-		else if (downed) list.push({ key: 'E', label: `Drag ${downed.n}`, hot: true });
 		else if (snap.sled && !snap.sled.open && near(snap.sled.x, snap.sled.y, CONFIG.sled.openRadius)) list.push({ key: 'E', label: 'Pry open sled', hot: true });
+		else if (downed) list.push({ key: 'E', label: `Drag ${downed.n}`, hot: true });
 		else if (hasFuel && near(world.hearth.x, world.hearth.y, CONFIG.hearthFeedRange)) list.push({ key: 'E', label: 'Feed the fire', hot: true });
 		else if (item) list.push({ key: 'E', label: `Pick up ${ITEM_NAMES[item.k]}`, hot: true });
 		me.sl.forEach((k, i) => {
 			if (k === 'oil' && !insideCabin(world!, me.x, me.y)) list.push({ key: String(i + 1), label: 'Place lantern' });
-			if (k === 'flare' && downed) list.push({ key: String(i + 1), label: 'Light flare', hot: true });
+			if (k === 'flare' && flareTarget) list.push({ key: String(i + 1), label: 'Light flare', hot: true });
 		});
-		if (insideCabin(world, me.x, me.y) && snap.pulseCd === 0) list.push({ key: 'Space', label: 'Hearth pulse' });
+		if (insideCabin(world, me.x, me.y) && snap.pulseCd === 0 && snap.fuel > CONFIG.pulse.cost) list.push({ key: 'Space', label: `Pulse (−${CONFIG.pulse.cost} fuel)` });
 	}
-	if (list.length < 3) list.push({ key: 'Q', label: 'Ping' });
+	if (list.length < 3 && me?.s !== 'downed') list.push({ key: 'Q', label: 'Ping' });
 	const key = JSON.stringify(list);
 	if (key === lastActions) return;
 	lastActions = key;
@@ -518,26 +567,48 @@ function renderActions(me: PlayerView | null): void {
 	}
 }
 
-function promptText(me: PlayerView | null): string {
-	const now = performance.now();
-	if (serverPrompt && serverPrompt.until > now) return serverPrompt.text;
-	if (!snap || !me || !world) return '';
-	if (me.s === 'downed') return me.dt > 0 ? (snap.selfRevive || snap.players.length === 1 ? 'Hold on...' : `Down. A teammate must drag you into the light. ${me.dt}s`) : '';
-	if (me.s === 'spirit') return 'You are a spirit until the lull. Your light reveals fuel for the team.';
-	const nearHearth = Math.hypot(me.x - world.hearth.x, me.y - world.hearth.y) < CONFIG.hearthFeedRange;
-	const hasFuel = me.sl.some((k) => k === 'wood' || k === 'coal');
-	const downed = snap.players.find((p) => p.s === 'downed' && p.id !== me.id && Math.hypot(p.x - me.x, p.y - me.y) < CONFIG.interactRange * 1.5);
-	if (downed && me.d) return 'Drag them into the firelight';
-	if (downed) return `${downed.n} is down. Get them into the light`;
-	if (hasFuel && nearHearth) return 'Hold E. Every log buys light';
-	if (snap.phase === 'prep') {
-		if (!pickedOnce) return 'Wood lies by the door. Walk over it and press E';
-		if (!fedOnce) return hasFuel ? 'Carry it to the hearth' : 'You can carry two things';
-		return 'Gather more before the storm. Coal burns longest but lies far out';
+type Point = { x: number; y: number };
+function closest<T extends Point>(me: Point, targets: T[], range = Infinity): T | undefined {
+	let best: T | undefined;
+	for (const target of targets) {
+		const d = Math.hypot(target.x - me.x, target.y - me.y);
+		if (d < range) { best = target; range = d; }
 	}
-	if (me.w < 30) return 'You are freezing. Get back to the light';
-	if (snap.fuel < 20 && snap.phase === 'wave') return 'The fire is dying';
-	if (snap.wave === 1 && snap.phase === 'wave' && snap.timeLeft > 42) return 'Lost in the dark? From the cabin, the Hearth Pulse lights a path';
+	return best;
+}
+
+function tutorialTarget(me: PlayerView | null): Point | undefined {
+	if (!world || !snap || snap.phase !== 'prep' || fedOnce || me?.s !== 'ok' || me.d) return;
+	if (me.sl.some(k => k === 'wood' || k === 'coal')) return world.hearth;
+	if (me.sl.includes(null)) return closest(me, snap.items.filter(i => i.k === 'wood' || i.k === 'coal'));
+}
+
+function promptText(me: PlayerView | null): string {
+	if (!snap || !me || !world || snap.phase === 'won' || snap.phase === 'lost') return '';
+	if (me.s === 'downed') {
+		if (me.c) return 'Second wind · Getting back up';
+		if (me.reviveProgress) return 'Warming up · Stay in the light';
+		return `Down · ${me.dt}s left · ${me.draggedBy ? 'A teammate is pulling you to safety' : 'A teammate can drag you to light or use a flare'}`;
+	}
+	if (me.s === 'spirit') return 'Scout for fuel as a spirit until the next lull';
+	const nearHearth = Math.hypot(me.x - world.hearth.x, me.y - world.hearth.y) < CONFIG.hearthFeedRange;
+	const hasFuel = me.sl.some(k => k === 'wood' || k === 'coal');
+	if (snap.relightSeconds) return `Relight the hearth in ${snap.relightSeconds}s · ${hasFuel ? 'Hold E by the fire' : 'Bring wood or coal'}`;
+	if (me.d) return snap.players.some(p => p.draggedBy === me.id && p.reviveProgress)
+		? 'Stay in the light until they recover' : 'Pull your teammate into the hearth or lantern light';
+	const downed = closest(me, snap.players.filter(p => p.s === 'downed' && !p.draggedBy), CONFIG.interactRange);
+	if (downed) return downed.reviveProgress ? `${downed.n} is warming up` : `${downed.n} is down · Press E to drag them into the light`;
+	if (hasFuel && nearHearth) return snap.fuel >= 100 ? 'Hearth full · Save your fuel' : 'Hold E to feed the hearth';
+	if (me.w < 30) return 'Freezing · Return to the hearth or a lantern';
+	if (snap.fuel < CONFIG.hearth.smoulderBelow) return 'The fire is dying · Bring wood or coal to the hearth';
+	if (serverPrompt && serverPrompt.until > performance.now()) return serverPrompt.text;
+	if (snap.phase === 'prep') {
+		if (hasFuel) return 'Carry fuel back to the hearth';
+		if (!me.sl.includes(null)) return 'Pack full · Shift + 1 or 2 drops an item';
+		if (tutorialTarget(me)) return 'Move with WASD · Press E by the marked fuel';
+		return fedOnce ? 'Stock up before the storm · Coal burns longest' : 'Explore with WASD · Press E beside wood or coal';
+	}
+	if (snap.wave === 1 && snap.phase === 'wave' && snap.timeLeft > 42 && !snap.pulseCd) return 'Aim from the cabin and press Space to reveal a path';
 	return '';
 }
 
@@ -546,14 +617,15 @@ function modName(m: string): string {
 }
 
 function showEnd(msg: Extract<ServerMsg, { t: 'ended' }>): void {
-	$('end-eyebrow').textContent = msg.result === 'won' ? `${msg.wavesSurvived} waves survived` : `Wave ${msg.wavesSurvived + 1}`;
-	$('end-title').textContent = msg.result === 'won' ? 'You kept the fire through the night' : 'The cabin went dark';
+	$('end').dataset.result = msg.result;
+	$('end-eyebrow').textContent = `${msg.wavesSurvived} of ${CONFIG.phases.waves.length} waves survived`;
+	$('end-title').textContent = msg.result === 'won' ? 'Dawn breaks' : 'The storm won';
 	$('end-cause').textContent = msg.cause;
 	const facts = $('end-facts');
 	facts.textContent = '';
 	const fact = (label: string, value: string) => { const d = document.createElement('span'); d.textContent = `${label} `; const b = document.createElement('b'); b.textContent = value; d.appendChild(b); facts.appendChild(d); };
-	fact('Lowest the fire got:', String(msg.lowestFuel));
-	fact('Time:', `${Math.floor(msg.duration / 60)}m ${msg.duration % 60}s`);
+	fact('Lowest fuel', String(msg.lowestFuel));
+	fact('Time', `${Math.floor(msg.duration / 60)}m ${msg.duration % 60}s`);
 	const rows = $('end-rows');
 	rows.textContent = '';
 	const maxFuel = Math.max(...msg.stats.map((s) => s.fuelCarried));
@@ -567,7 +639,7 @@ function showEnd(msg: Extract<ServerMsg, { t: 'ended' }>): void {
 		}
 		rows.appendChild(tr);
 	}
-	setTimeout(() => show('end'), 1800);
+	endTimer = window.setTimeout(() => show('end'), 1800);
 }
 
 // ------------------------------------------------------------ main loop
@@ -585,7 +657,7 @@ function frame(now: number): void {
 		acc += dtMs;
 		while (acc >= STEP) {
 			acc -= STEP;
-			if (screen === 'game' && snap.phase !== 'won' && snap.phase !== 'lost') {
+			if (screen === 'game' && reconnectDeadline === null && snap.phase !== 'won' && snap.phase !== 'lost') {
 				const inp = sampleInput();
 				const sent = predictor.local(inp.dx, inp.dy, inp.act);
 				net.send({ t: 'input', seq: sent.seq, dx: inp.dx, dy: inp.dy, act: inp.act });
@@ -600,29 +672,29 @@ function frame(now: number): void {
 		for (const p of others.values()) players.push(p.id === myId && meView ? { ...meView, x: mePos.x, y: mePos.y } : p);
 		for (const p of players) {
 			const prev = lastPos.get(p.id);
-			if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 0.4) facing.set(p.id, Math.atan2(p.y - prev.y, p.x - prev.x));
+			const distance = prev ? Math.hypot(p.x - prev.x, p.y - prev.y) : 0;
+			if (prev && distance > 0.15) facing.set(p.id, Math.atan2(p.y - prev.y, p.x - prev.x));
+			strides.set(p.id, distance > 0.15 ? (strides.get(p.id) ?? 0) + distance / 7 : 0);
 			lastPos.set(p.id, { x: p.x, y: p.y });
 		}
 		feedFlash = Math.max(0, feedFlash - dt * 1.5);
 		for (let i = pulses.length - 1; i >= 0; i--) if (now - pulses[i].at > 4500) pulses.splice(i, 1);
 		for (let i = marks.length - 1; i >= 0; i--) if (marks[i].until < now) marks.splice(i, 1);
 		const inCabin = meInCabin();
-		aiming = inCabin && snap.pulseCd === 0 && screen === 'game';
+		aiming = meView?.s === 'ok' && inCabin && snap.pulseCd === 0 && snap.fuel > CONFIG.pulse.cost && screen === 'game';
+		const local = players.find(p => p.id === myId) ?? null;
 		renderer.draw({
-			now, dt, me: meView, mePos, myIndex: order.indexOf(myId), players, colorOf,
+			target: tutorialTarget(local),
+			now, dt, me: meView, mePos, strides, players, colorOf,
 			items: snap.items, lanterns: snap.lanterns, sled: snap.sled, fuel: snap.fuel, phase: snap.phase, wave: snap.wave,
 			gust: snap.gust, marks, pulses, inCabin, feedFlash, facing, aim: aiming ? renderer.screenToWorldAngle(mouse.x, mouse.y) : null,
 		});
 		const nearH = world ? Math.max(0, 1 - Math.hypot(mePos.x - world.hearth.x, mePos.y - world.hearth.y) / 600) : 0;
 		audio.update(dt, nearH);
-		updateHud(meView ? { ...meView, x: mePos.x, y: mePos.y } : null);
-		$('net').textContent = reconnecting ? 'Connection lost. Reconnecting...' : net.rtt ? `${Math.round(net.rtt)} ms` : '';
+		updateHud(local);
+		if (reconnectDeadline === null) $('net').textContent = net.rtt ? `${Math.round(net.rtt)} ms` : '';
 	} else {
-		const h = attractWorld.hearth;
-		const wide = innerWidth > 900;
-		const orbit = { x: h.x + (wide ? 330 : 0) + Math.cos(now / 9000) * 50, y: h.y + (wide ? 20 : 260) + Math.sin(now / 9000) * 40 };
-		renderer.draw({ now, dt, me: null, mePos: orbit, myIndex: 0, players: [], colorOf, items: attractItems, lanterns: [], sled: null, fuel: 72, phase: 'wave', wave: 2, gust: 'none', marks: [], pulses: [], inCabin: false, feedFlash: 0, facing, aim: null });
-		audio.update(dt, 1);
+		renderer.drawTitleBackdrop(now, dt);
 	}
 	requestAnimationFrame(frame);
 }

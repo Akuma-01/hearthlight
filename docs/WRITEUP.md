@@ -14,6 +14,7 @@ Each step, in order:
 applyInputs     one queued input per player (two if the backlog is over 2)
 updateDrags     dragged players follow the dragger at half speed
 burn            fuel -= wave burn x team factor x (0.55 if under 20 fuel)
+updateHome      track footsteps, check trail protection and award successful returns
 updateWarmth    drain / gain, downed timers, revive-in-light, self-revive, spirits
 updateWorld     discovery set, item top-ups, lanterns, gusts
 updatePhase     prep -> wave -> lull -> ... ; leftover time carries over
@@ -44,7 +45,7 @@ Measured with `npm run netsim` over 30 seconds per scenario, excluding startup. 
 | Simulated one-way delay | p95 correction | Worst correction |
 |---|---|---|
 | 30–40 ms, 1 client | 0.09 units | 8.00 units |
-| 60–90 ms, 4 clients | 0.10 units | 8.03 units |
+| 60–90 ms, 4 clients | 0.09 units | 8.06 units |
 | 120–180 ms, 2 clients | 0.10 units | 6.54 units |
 
 A player is 22 units across and travels up to 8 units per normal 50 ms movement step. All clients averaged 10 snapshots per second. The simulator schedules packets and the server refills its rate limiter using a monotonic clock so system clock adjustments cannot delay packets or drain the input budget.
@@ -60,6 +61,12 @@ A client on a jittery link sends inputs in bursts. If the server applied every i
 ### Reconnects
 
 On join the server issues a random token and stores only its SHA-256 hash. When the socket drops, the server clears queued and held controls and holds the seat for 30 seconds. The client tries immediately, then retries failed connections every 1.5 seconds. A matching token restores the seat and inventory. The first snapshot supplies the last acknowledged input number, so a fresh client can send the next input immediately. If the match ended during the disconnect, the server also sends the recap. Expired seats drop their items. If the server restarted and the room is gone, the client returns to the title screen.
+
+### From a bell call to a postcard
+
+The server records a bounded route from the cabin door. An answer references the tick of a specific call. The first valid answer consumes the shared pulse, so a duplicate cannot charge the team twice. During the next twelve seconds, the server checks the caller’s distance from the path before applying cold damage. Reconnecting clients receive the active trail in their next snapshot.
+
+A return to firelight adds a guide credit and a timestamped journal entry. Once the match ends, the client selects a personal highlight and a second event of a different kind when available. It draws a 1600 × 1080 postcard on a separate Canvas, so a narrow viewport produces the same export resolution. The default card resolves names to generic references. The browser encodes the preview as a PNG for download or device sharing. No room link or reconnect token appears in the image.
 
 ## 2. Concurrency
 

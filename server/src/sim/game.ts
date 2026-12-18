@@ -680,8 +680,15 @@ export class Game {
 		if (this.timeLeft > 0) return;
 		if (this.phase === 'prep' || this.phase === 'lull') this.startWave();
 		else if (this.phase === 'wave') {
-			if (this.wave >= CONFIG.phases.waves.length) this.finish('won', 'The storm broke at dawn.');
-			else this.startLull();
+			if (this.wave < CONFIG.phases.waves.length) this.startLull();
+			else {
+				// Resolve any last-second relight or solo second wind before awarding dawn.
+				// The ordinary loss check still runs below, with the original deadlines.
+				this.timeLeft = 0;
+				if (this.fuel > 0 && [...this.players.values()].some(p => p.state === 'ok')) {
+					this.finish('won', 'The storm broke at dawn.');
+				}
+			}
 		}
 	}
 
@@ -753,7 +760,7 @@ export class Game {
 
 	private checkLoss(): void {
 		if (!this.running) return;
-		if (this.fuelZeroFor >= CONFIG.hearth.deadGrace) return this.finish('lost', 'The hearth went out.');
+		if (this.fuelZeroFor + 1e-8 >= CONFIG.hearth.deadGrace) return this.finish('lost', 'The hearth went out.');
 		const ps = [...this.players.values()];
 		if (ps.length > 0 && ps.every((p) => p.state !== 'ok' && p.selfReviveTimer <= 0)) {
 			this.finish('lost', 'Everyone froze in the snow.');

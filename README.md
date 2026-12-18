@@ -8,6 +8,8 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 
 ![A path of golden footprints connects Fern to the cabin](docs/screens/23-bring-me-home.png)
 
+[One-minute demo plan](docs/DEMO.md) · [Technical write-up](docs/WRITEUP.md) · [Design decisions and AI tools](DECISIONS.md)
+
 ## How to play
 
 | Key | Action |
@@ -32,9 +34,15 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 - **Gusts.** Wind and snow rise for 3 s, then a whiteout cuts your sight to almost nothing for 5 s.
 - **The Blizzard Director** remembers successful guides, rescues, relights, lanterns and coal use during each wave. A [forecast](docs/screens/25-forecast.png) can echo your bell rescue. A thriving crew that places lanterns might face freezing mist, which halves their reach. Headwinds slow the trip home. A struggling team can get a distant sled of coal that takes two people to open.
 - **The cabin changes** after each wave. Frost clears from the windows, lanterns light the steps, a garland appears, and a gold star completes the [restored cabin](docs/screens/26-restored-cabin.png). These decorations reset with each match and leave the playable light radius unchanged.
-- **You win** if the fire is still burning when wave 5 ends. **You lose** if it stays out for 5 s, or if everyone is down at once.
+- **You win** when wave five ends with the hearth burning and a player on their feet. If the timer hits zero during a relight or a solo second wind, dawn waits for the outcome. **You lose** if the fire stays out for five seconds or the entire crew goes down with no second wind remaining.
 
 Survive all five waves to see [the crew at sunrise](docs/screens/24-dawn.png). Press Esc or select **See recap** to skip ahead. Win or lose, the [Cabin Journal](docs/screens/27-cabin-journal.png) tells the story from your seat, including who answered the bell or how close the fire came to going out.
+
+Select **Postcard** in the recap to preview and download a 1600 × 1080 PNG. The browser draws the card locally and hides names by default. Turn on **Include player names** to sign it with the crew. **Share** appears on browsers that support file sharing. In multiplayer you can reopen the card in the lobby until the next night begins.
+
+| [Dawn postcard](docs/screens/28-postcard-dawn.png) | [Storm postcard](docs/screens/29-postcard-storm.png) |
+|---|---|
+| ![Rowan guided Ember home and kept the fire burning until dawn](docs/screens/28-postcard-dawn.png) | ![Rowan, Ember and Birch gather around a lantern after four waves](docs/screens/29-postcard-storm.png) |
 
 ## Run it locally
 
@@ -162,31 +170,32 @@ hearthlight/
                      footsteps.ts, night-log.ts, director-rules.ts, headless.ts
   server/test/       Vitest simulation and multiplayer tests
   client/src/        main.ts (screens, input, HUD), net.ts, sync.ts
-                     (prediction and interpolation), render.ts, dawn.ts, journal.ts, audio.ts
+                     (prediction and interpolation), render.ts, dawn.ts, journal.ts, postcard.ts, audio.ts
   client/public/     self-hosted fonts, favicon
   infra/             CDK app and stack
   scripts/           balance.ts, companions.ts, netsim.ts, scenes.mjs (screenshots)
-  docs/              WRITEUP.md, screens/
+  docs/              DEMO.md, WRITEUP.md, screens/
 ```
 
 ## Testing
 
 What I ran, and the results:
 
-- **All 48 tests pass**, covering 32 simulation cases, 8 journal and Director cases, and 8 multiplayer regressions. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
-- **Companion balance** came from 50 seeded matches per strategy with two bots and a stationary scripted player. Idling won 0 matches. Checking the rack every two seconds and feeding at 70 fuel or below won 37. Adding an answer one second after each bell when fuel exceeded 15 won 39. A companion called during the first minute on 42 maps. These runs used the rules Director.
+- **All 54 tests pass**, covering 36 simulation cases, 10 journal, postcard and Director cases, and 8 multiplayer regressions. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
+- **Companion balance** came from 50 seeded matches per strategy with two bots and a stationary scripted player. Idling won 0 matches. Checking the rack every two seconds and feeding at 70 fuel or below won 35. Adding an answer one second after each bell when fuel exceeded 15 won 39. A companion called during the first minute on 42 maps. These runs used the rules Director.
 - **All-bot balance** used 50 matches per team size. In these runs every bot can feed the fire directly.
 
   | Team | Win rate | Wins below 15 fuel | Median lowest fuel in wins |
   |---|---|---|---|
   | 1 | 54% | 15 | 12 |
-  | 2 | 68% | 11 | 26 |
-  | 3 | 54% | 7 | 28 |
-  | 4 | 54% | 12 | 16 |
+  | 2 | 66% | 10 | 26 |
+  | 3 | 52% | 6 | 29 |
+  | 4 | 48% | 9 | 28 |
 
-- **Network:** In 30-second local runs with 1, 2 and 4 clients, each received 10 snapshots per second. The largest per-client p95 correction was 0.10 units and the largest single correction was 8.03 units. A player is 22 units wide. Reproduce the four-client scenario with `npm run netsim -- 4 60 30 30` (clients, minimum one-way delay in ms, added jitter in ms, duration in seconds).
+- **Network:** In 30-second local runs with 1, 2 and 4 clients, each received 10 snapshots per second. The largest per-client p95 correction was 0.10 units and the largest single correction was 8.06 units. A player is 22 units wide. Reproduce the four-client scenario with `npm run netsim -- 4 60 30 30` (clients, minimum one-way delay in ms, added jitter in ms, duration in seconds).
 - **Reconnect:** Two local Chromium tabs shared a cabin. After a socket drop, the first input resumed at the server's next sequence number. After refreshing and rejoining, the same player moved and the other tab saw the movement.
 - **Browser:** Local Chromium checks covered hosting, joining, reconnecting, solo play with two bots, rescue feedback, whiteouts, the Director banner, both endings and a rematch. The scene checks used the local rules fallback and development controls to advance waves and trigger specific events. See the [menu](docs/screens/20-title.png) and [first wave](docs/screens/22-wave-cabin.png).
+- The **postcard checks** covered named and anonymous downloads, a narrow preview, both results, the lobby and a rematch. The example PNGs above came from replaying final results of full scripted matches with two companions, using seeds 1034 and 1251.
 - **Infrastructure:** `cdk synth` succeeds (43 resources).
 
 What I could **not** test:

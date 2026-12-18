@@ -1,6 +1,7 @@
 import { CONFIG, type ItemKind, type MarkKind } from '../../shared/src/config';
 import type { PlayerView, ServerEvent, ServerMsg, Snapshot } from '../../shared/src/protocol';
 import { buildWorld, insideCabin, type World } from '../../shared/src/world';
+import { setupPostcard } from './postcard';
 import { journal } from './journal';
 import { Audio } from './audio';
 import { Net } from './net';
@@ -11,6 +12,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 const canvas = $<HTMLCanvasElement>('game');
 const renderer = new Renderer(canvas);
+const postcard = setupPostcard(renderer);
 const audio = new Audio();
 const net = new Net();
 const interp = new Interpolator();
@@ -234,6 +236,7 @@ net.onMessage = (msg: ServerMsg) => {
 			break;
 		case 'lobby': renderLobby(msg); break;
 		case 'started':
+			postcard.reset();
 			world = buildWorld(msg.seed);
 			renderer.setWorld(world);
 			predictor = new Predictor(world);
@@ -535,7 +538,7 @@ function updateHome(s: Snapshot): void {
 function updateHud(me: PlayerView | null): void {
 	if (!snap) return;
 	const s = snap;
-	$('phase-label').textContent = s.phase === 'prep' ? 'Gather before the storm' : s.phase === 'wave' ? `Wave ${s.wave} of 5` : s.phase === 'lull' ? 'The lull' : s.phase === 'won' ? 'Dawn' : 'Night’s end';
+	$('phase-label').textContent = s.phase === 'prep' ? 'Gather before the storm' : s.phase === 'wave' ? (s.wave === CONFIG.phases.waves.length && s.timeLeft <= 0 ? 'Hold on until dawn' : `Wave ${s.wave} of 5`) : s.phase === 'lull' ? 'The lull' : s.phase === 'won' ? 'Dawn' : 'Night’s end';
 	const t = Math.ceil(s.timeLeft);
 	const timer = $('timer');
 	timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -705,6 +708,7 @@ function modName(m: string): string {
 }
 
 function showEnd(msg: Extract<ServerMsg, { t: 'ended' }>): void {
+	postcard.setMatch(msg, myId, colorOf);
 	$('end').dataset.result = msg.result;
 	$('end-eyebrow').textContent = `${msg.wavesSurvived} of ${CONFIG.phases.waves.length} waves survived`;
 	$('end-title').textContent = msg.result === 'won' ? 'Dawn breaks' : 'The storm won';

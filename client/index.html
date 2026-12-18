@@ -66,6 +66,7 @@
 				<button class="arrow" id="lobby-bots-up" aria-label="More bots">&rsaquo;</button>
 			</div>
 			<button id="ready" class="menu-item selected">I'm ready</button>
+			<button id="last-card" class="chip-btn" hidden>Last night’s postcard</button>
 			<p class="muted">The night begins when everyone is ready.</p>
 		</div>
 	</section>
@@ -140,10 +141,23 @@
 				</thead>
 				<tbody id="end-rows"></tbody>
 			</table>
-			<div class="end-actions"><button id="rematch" class="menu-item selected">Rematch</button><button id="leave"
-					class="menu-item">Leave</button></div>
+			<div class="end-actions"><button id="rematch" class="menu-item selected">Rematch</button><button id="open-card" class="menu-item" aria-haspopup="dialog">Postcard</button><button id="leave" class="menu-item">Leave</button></div>
 		</div>
 	</section>
+
+	<dialog id="postcard" aria-labelledby="card-title">
+		<form method="dialog">
+			<h2 id="card-title">Your postcard</h2>
+			<button class="chip-btn" autofocus>Close</button>
+		</form>
+		<canvas role="img" aria-label="Postcard preview"></canvas>
+		<div class="postcard-tools">
+			<label><input type="checkbox" id="card-names"> Include player names</label>
+			<button id="share-card" class="chip-btn" hidden>Share</button>
+			<a id="save-card" class="chip-btn" download>Download PNG</a>
+		</div>
+		<p role="status"></p>
+	</dialog>
 
 	<script type="module" src="/src/main.ts"></script>
 </body>

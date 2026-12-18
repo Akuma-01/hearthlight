@@ -202,7 +202,13 @@ export class Renderer {
 		this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 		const crew = players.filter(p => p.s === 'ok');
 		paintDawn(this.ctx, this.w, this.h, reducedMotion.matches ? 7 : Math.max(0, time), this.treeSprites, crew.length,
-			(i, direction, step) => this.paintPlayer(crew[i], colorOf(crew[i].id), direction, step, time * 1000));
+			(i, direction, step) => this.paintPlayer(this.ctx, crew[i].sl, colorOf(crew[i].id), direction, step, time * 1000));
+	}
+
+	paintPostcardScene(ctx: CanvasRenderingContext2D, width: number, height: number, coats: string[], storm: boolean): void {
+		// A portrait of the whole crew, including players who fell before dawn.
+		paintDawn(ctx, width, height, 7, this.treeSprites, coats.length,
+			(i, facing) => this.paintPlayer(ctx, [], coats[i], facing, 0, 0), storm);
 	}
 
 	private drawTrail(s: Scene): void {
@@ -544,11 +550,10 @@ export class Renderer {
 		const face = s.facing.get(p.id) ?? Math.PI / 2;
 		const step = reducedMotion.matches ? 0 : Math.sin(s.strides.get(p.id) ?? 0);
 		this.upright(p.x, p.y);
-		this.paintPlayer(p, color, face, step, s.now);
+		this.paintPlayer(this.ctx, p.sl, color, face, step, s.now);
 	}
 
-	private paintPlayer(p: PlayerView, color: string, face: number, step: number, now: number): void {
-		const ctx = this.ctx;
+	private paintPlayer(ctx: CanvasRenderingContext2D, slots: PlayerView['sl'], color: string, face: number, step: number, now: number): void {
 		const fx = Math.cos(face);
 		const front = Math.sin(face) > -0.4;
 		ctx.save();
@@ -606,7 +611,7 @@ export class Renderer {
 			ctx.fillStyle = '#eeb653';
 			for (const x of [-6, 3]) ctx.fillRect(x,-18,3,5);
 		}
-		p.sl.forEach((item, i) => {
+		slots.forEach((item, i) => {
 			if (!item) return;
 			ctx.save();
 			ctx.translate(front ? (i ? 12 : -12) : 0, -12 - i * 5);

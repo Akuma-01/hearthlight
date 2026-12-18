@@ -5,7 +5,7 @@ Each entry is one change from `hearthlight-architecture.md`: what changed and wh
 ## Game rules and numbers
 
 **Burn curve is steeper: 0.85 / 1.1 / 1.3 / 1.45 / 1.65 fuel/s (doc: 0.8 to 1.35).**
-I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, the latest all-bot runs saw 7 to 15 wins in 50 go below 15 fuel. Win rates were 54 / 68 / 54 / 54%.
+I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, the latest all-bot runs saw 6 to 15 wins in 50 go below 15 fuel. Win rates were 54 / 66 / 52 / 48%.
 
 **Team burn scaling is 0.44 / 0.64 / 0.74 / 0.8 for 1 to 4 players (doc: 0.5 / 0.75 / 0.9 / 1.0).**
 This keeps the steeper curve survivable for small teams. Bots count toward team size. Bots are worse carriers than people, so treat these as a starting point for real playtests, not final values.
@@ -125,6 +125,12 @@ Windows, porch lamps, garland and star appear in that order. The renderer reads 
 **The Cabin Journal uses events that happened in the simulation.**
 The room keeps one highlight per player and kind, favoring the closest relight and lowest-fuel feed. The client prioritizes a personal moment and a different team moment, then orders them by time. The room retains the recap for reconnects. Neither the model nor the run history receives the journal.
 
+**A postcard is a portrait of everyone on the final roster.**
+Each player can save a PNG from the recap. The picture includes the entire crew even if someone fell before dawn. The browser uses the actual journal and draws the crew around a campfire on a win or a lantern on a loss. Player names require opting in on the preview. Sharing sends only the PNG to the device’s share sheet. The game keeps the last card available through the multiplayer lobby and clears it when the next match starts.
+
+**Dawn waits for an unresolved relight or second wind.**
+The final wave clock stops at zero. If the fire just went out, the existing five-second deadline keeps counting. The game awards a win only when the hearth is lit and someone is standing. A collapse on the last tick can still end the match.
+
 **Sunrise uses the crew from the final snapshot.**
 Canvas draws the survivors around the fire as the sky changes. Reduced motion shows the final composition immediately. Web Audio fades the wind and plays an original piano melody built from oscillators. The player can skip to the recap at any time.
 
@@ -143,6 +149,6 @@ They were used to script screenshots of specific moments. The server ignores dev
 ## AI tools used during development
 
 - **Claude Code** (Anthropic): planning, writing the code, tests, infrastructure and documentation, running the test, balance, network and screenshot scripts, and reviewing screenshots.
-- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, Bring Me Home, companion behavior and balance tests, the sunrise animation and score, cabin restoration, Director reactions, rescue feedback and the Cabin Journal.
+- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, Bring Me Home, companion behavior and balance tests, the sunrise animation and score, cabin restoration, Director reactions, rescue feedback, the Cabin Journal, the illustrated postcards and the demo guide.
 - **OpenAI image generation** produced the title and lobby background [winter-night.png](client/public/winter-night.png). The prompt described a moonlit alpine forest in gouache, two travelers in orange and blue parkas, and a lantern-lit cabin, with dark space at left for the menu.
 - **Amazon Bedrock (Nova Micro)** runs inside the game as the Blizzard Director. It was not called during development, because no working AWS credentials were available. See the README.

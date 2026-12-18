@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { cardText } from '../../client/src/postcard';
 import { journal } from '../../client/src/journal';
 import { CONFIG } from '../../shared/src/config';
 import type { NightMoment, ServerMsg } from '../../shared/src/protocol';
@@ -96,6 +97,34 @@ describe('cabin journal', () => {
 			if (wave < 5) advance();
 		}
 		expect(setup().game.snapshotFor('runner').wavesSurvived).toBe(0);
+	});
+});
+
+describe('postcards', () => {
+	it('hides all names including those referenced by journal events unless opted in', () => {
+		const match = recap([
+			{ kind: 'guide', at: 12, by: 'keeper', who: 'runner' },
+			{ kind: 'relight', at: 21, by: 'runner', secondsLeft: 1.5 },
+		]);
+		const anonymous = cardText(match, 'keeper', false);
+		expect(JSON.stringify(anonymous)).not.toMatch(/Rowan|Fern|keeper|runner/);
+		expect(anonymous.entries[0].text).toContain('You answered the bell');
+		const signed = cardText(match, 'keeper', true);
+		expect(signed.crew).toContain('Rowan');
+		expect(signed.entries[1].text).toContain('Fern rekindled');
+		expect(cardText(match, 'keeper', false)).toEqual(anonymous);
+	});
+
+	it('keeps the original outcome, times and stats even on an uneventful loss', () => {
+		const match = recap([]);
+		const loss = cardText(match, 'runner', false);
+		expect(loss.title).toBe('The storm won');
+		expect(loss.entries).toEqual([{ at: 150, text: match.cause }]);
+		expect(loss.stats.map(pair => pair[1])).toEqual(['1 / 5', '2:30', '0']);
+		const win = cardText({ ...match, result: 'won', duration: 410, wavesSurvived: 5,
+			cause: 'The storm broke at dawn.' }, 'runner', false);
+		expect(win.title).toBe('Dawn breaks');
+		expect(win.stats[1][1]).toBe('6:50');
 	});
 });
 

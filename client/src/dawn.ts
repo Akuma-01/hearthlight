@@ -12,7 +12,7 @@ function glow(c: Brush, x: number, y: number, r: number, rgb: string): void {
 	c.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
-function sky(c: Brush, w: number, h: number, t: number, day: number): void {
+function sky(c: Brush, w: number, h: number, t: number, day: number, storm: boolean): void {
 	const gradient = c.createLinearGradient(0, 0, 0, h * .66);
 	gradient.addColorStop(0, '#081735');
 	gradient.addColorStop(.48, '#214569');
@@ -58,6 +58,15 @@ function sky(c: Brush, w: number, h: number, t: number, day: number): void {
 	}
 	c.globalCompositeOperation = 'source-over';
 	c.globalAlpha = 1;
+	if (storm) {
+		const x = w * .5, y = h * .405;
+		const moonlight = c.createRadialGradient(x, y, 0, x, y, h * .32);
+		moonlight.addColorStop(0, '#aaedffc4'); moonlight.addColorStop(1, '#5da5ff00');
+		c.fillStyle = moonlight; c.fillRect(0, 0, w, h);
+		c.fillStyle = '#ebfaff';
+		c.beginPath(); c.arc(x, y, h * .057, 0, tau); c.fill();
+		return;
+	}
 	const sun = h * (.6 - day * .19);
 	glow(c, w / 2, sun, h * .39, '#ffcf7fea');
 	c.fillStyle = '#fff6c8';
@@ -92,7 +101,7 @@ function mountains(c: Brush, w: number, h: number, day: number): void {
 	glow(c, w / 2, h * .52, h * .37, 'rgba(255,189,107,' + day * .7 + ')');
 }
 
-function lodge(c: Brush, t: number): void {
+function lodge(c: Brush, t: number, storm: boolean): void {
 	c.fillStyle = '#553440';
 	c.fillRect(-85, -95, 170, 95);
 	c.fillRect(36, -153, 19, 54);
@@ -106,10 +115,11 @@ function lodge(c: Brush, t: number): void {
 	c.fillStyle = '#412537'; c.fillRect(-20, -64, 40, 64);
 	for (const x of [-53, 0, 53]) {
 		const y = x ? -52 : -114;
-		c.fillStyle = '#ffbe55';
+		c.fillStyle = storm ? '#7293b8' : '#ffbe55';
 		for (const dx of [-15, 2]) for (const dy of [-16, 2]) c.fillRect(x + dx, y + dy, 13, 14);
-		glow(c, x, y, 48, '#ffac387e');
+		if (!storm) glow(c, x, y, 48, '#ffac387e');
 	}
+	if (storm) return;
 	for (let i = 0; i <= 12; i++) {
 		c.fillStyle = i % 3 ? '#ffdd78' : '#ff8267';
 		c.beginPath(); c.arc(-84 + i * 14, -86 + 7 * Math.sin(i / 12 * Math.PI), 2.5, 0, tau); c.fill();
@@ -123,12 +133,12 @@ function lodge(c: Brush, t: number): void {
 
 // The ending is a separate tableau. Match positions and inventory stay authoritative.
 export function paintDawn(c: Brush, w: number, h: number, time: number, trees: HTMLCanvasElement[],
-	count: number, explorer: (i: number, facing: number, step: number) => void): void {
+	count: number, explorer: (i: number, facing: number, step: number) => void, storm = false): void {
 	const t = Math.min(time, 9);
-	const day = unit((t - .5) / 5);
+	const day = storm ? 0 : unit((t - .5) / 5);
 	const rand = mulberry32(126);
 	c.save();
-	sky(c, w, h, t, day);
+	sky(c, w, h, t, day, storm);
 	mountains(c, w, h, day);
 	for (let i = 0; i < 88; i++) {
 		const x = rand() * w, height = (.03 + .11 * rand()) * h;
@@ -143,7 +153,7 @@ export function paintDawn(c: Brush, w: number, h: number, time: number, trees: H
 	c.translate(w * .73, h * .68);
 	const scale = Math.min(w / 900, h / 670);
 	c.scale(scale, scale);
-	lodge(c, t);
+	lodge(c, t, storm);
 	c.restore();
 	for (const edge of [0, 1]) for (let i = 0; i < 7; i++) {
 		const height = Math.min(h, w * .9) * (.29 + rand() * .35);
@@ -156,6 +166,10 @@ export function paintDawn(c: Brush, w: number, h: number, time: number, trees: H
 	c.fillStyle = dusk;
 	c.fillRect(0, h * .45, w, h * .55);
 	c.save();
+	if (storm) {
+		c.fillStyle = '#16346855';
+		c.fillRect(0, 0, w, h);
+	}
 	c.translate(w / 2, h * .783);
 	const z = Math.min(w / 455, h / 310);
 	c.scale(z, z);
@@ -169,6 +183,31 @@ export function paintDawn(c: Brush, w: number, h: number, time: number, trees: H
 		explorer(i, Math.PI / 2 + side * .65, Math.sin(t * 15) * travel);
 		c.restore();
 	}
+	if (storm) paintLantern(c);
+	else paintFire(c, t, rand);
+	c.restore();
+	c.fillStyle = '#ffffff';
+	for (let i = 0; i < (storm ? 470 : 160); i++) {
+		c.globalAlpha = rand() * (.9 - .72 * day);
+		const fall = 1 - Math.exp(-t * .55);
+		const x = rand() * w, y = ((rand() + fall * .6) % 1) * h, r = rand() * 2;
+		c.beginPath(); c.ellipse(x, y, storm ? r * 2.4 : r, r, .45, 0, tau); c.fill();
+	}
+	c.restore();
+}
+
+function paintLantern(c: Brush): void {
+	c.strokeStyle = '#2e2543'; c.lineWidth = 3;
+	c.beginPath(); c.arc(0, -38, 7, 0, tau); c.stroke();
+	c.fillStyle = '#31263e'; c.fillRect(-14, -32, 28, 34);
+	c.beginPath(); c.moveTo(-17, -30); c.lineTo(0, -42); c.lineTo(17, -30); c.fill();
+	c.fillStyle = '#fcaa45'; c.fillRect(-10, -27, 20, 23);
+	glow(c, 0, -14, 29, '#ffdd64');
+	c.fillStyle = '#fff7c4';
+	c.beginPath(); c.ellipse(0, -12, 5, 8, 0, 0, tau); c.fill();
+}
+
+function paintFire(c: Brush, t: number, rand: () => number): void {
 	for (const a of [-.28, .28]) {
 		c.save(); c.rotate(a); c.fillStyle = '#643130'; c.fillRect(-20, -4, 40, 8); c.restore();
 	}
@@ -187,12 +226,4 @@ export function paintDawn(c: Brush, w: number, h: number, time: number, trees: H
 		c.fillStyle = '#fff2aa'; c.globalAlpha = 1 - f;
 		c.fillRect((rand() - .5) * (20 + f * 40), -f * 95, 1.2, 1.2);
 	}
-	c.restore();
-	c.fillStyle = '#ffffff';
-	for (let i = 0; i < 160; i++) {
-		c.globalAlpha = rand() * (.9 - .72 * day);
-		const fall = 1 - Math.exp(-t * .55);
-		c.beginPath(); c.arc(rand() * w, ((rand() + fall * .6) % 1) * h, rand() * 2, 0, tau); c.fill();
-	}
-	c.restore();
 }

@@ -42,6 +42,60 @@ describe('phases', () => {
 		expect(total).toBeLessThan(expected + 0.2);
 	});
 
+	it('waits for a relight at dawn without restarting the grace period', () => {
+		const g = setup();
+		g.phase = 'wave';
+		g.wave = CONFIG.phases.waves.length;
+		g.timeLeft = DT;
+		g.fuel = 0;
+		g.fuelZeroFor = CONFIG.hearth.deadGrace - 2 * DT;
+		g.tick(DT);
+		expect(g.running).toBe(true);
+		expect(g.snapshotFor('p0')).toMatchObject({ timeLeft: 0, relightSeconds: 1 });
+		g.tick(DT);
+		expect(g.phase).toBe('lost');
+	});
+
+	it('awards dawn if the crew feeds a dying hearth in time', () => {
+		const g = setup();
+		g.phase = 'wave';
+		g.wave = CONFIG.phases.waves.length;
+		g.timeLeft = DT;
+		g.fuel = 0;
+		g.tick(DT);
+		g.players.get('p0')!.slots[0] = 'wood';
+		g.use('p0', 0);
+		g.tick(DT);
+		expect(g.phase).toBe('won');
+		expect(g.log.moments()[0].kind).toBe('relight');
+	});
+
+	it('lets a pending solo second wind finish before the victory portrait', () => {
+		const g = setup();
+		g.phase = 'wave';
+		g.wave = CONFIG.phases.waves.length;
+		g.timeLeft = DT;
+		const p = g.players.get('p0')!;
+		placeOutside(g, p);
+		p.warmth = .1;
+		g.tick(DT);
+		expect(g.running).toBe(true);
+		run(g, CONFIG.downed.soloSelfReviveDelay + DT);
+		expect(p.state).toBe('ok');
+		expect(g.phase).toBe('won');
+	});
+
+	it('resolves a full crew collapse on the final tick before dawn', () => {
+		const g = setup(2);
+		g.phase = 'wave';
+		g.wave = CONFIG.phases.waves.length;
+		g.timeLeft = DT;
+		for (const p of g.players.values()) { placeOutside(g, p); p.warmth = .1; }
+		g.tick(DT);
+		expect(g.phase).toBe('lost');
+		expect(g.wavesSurvived()).toBe(4);
+	});
+
 	it('loses when the hearth stays at zero for the grace period', () => {
 		const g = setup(1);
 		g.fuel = 0;

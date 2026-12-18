@@ -5,7 +5,7 @@ Each entry is one change from `hearthlight-architecture.md`: what changed and wh
 ## Game rules and numbers
 
 **Burn curve is steeper: 0.85 / 1.1 / 1.3 / 1.45 / 1.65 fuel/s (doc: 0.8 to 1.35).**
-I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, the latest all-bot runs saw 9 to 14 wins in 50 go below 15 fuel. Win rates were 54 / 72 / 60 / 60%.
+I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, the latest all-bot runs saw 7 to 15 wins in 50 go below 15 fuel. Win rates were 54 / 68 / 54 / 54%.
 
 **Team burn scaling is 0.44 / 0.64 / 0.74 / 0.8 for 1 to 4 players (doc: 0.5 / 0.75 / 0.9 / 1.0).**
 This keeps the steeper curve survivable for small teams. Bots count toward team size. Bots are worse carriers than people, so treat these as a starting point for real playtests, not final values.
@@ -45,7 +45,10 @@ Tuned so wood is never far, coal always means a trip, and prep has something to 
 **The Bedrock call starts 10 s before the wave ends, not at the start of the lull.**
 Its answer is then ready the moment the lull begins, so the reason banner appears on time. If no answer has arrived when the lull starts, the rule-based pick is used immediately. The model has 3 s; a timeout, an error or invalid output each fall back to rules.
 
-**The model receives numbers only: wave, fuel, average warmth, downs, fuel change, team size, previous modifier, and the allowed ids.**
+**The Director remembers the current wave through team totals.**
+Each wave starts with fresh counts of successful guides, revives by teammates, lantern placements, relights and ordinary coal feeds. Both the model and the local rules can respond to the crew’s play. The local rules favor freezing mist after lantern use only when the difficulty and repetition limits allow it. The server checks the modifier again at the lull, when the team may be in worse shape. Rejoining during a lull replays the original forecast.
+
+**The model receives team totals, mood and modifier IDs.**
 No names, ids, chat or anything typed by a player. The reason is stripped of control characters and anything outside letters, numbers, punctuation and spaces, then cut to 90 characters.
 
 **Default model is Amazon Nova Micro (`us.amazon.nova-micro-v1:0`), configurable with `-c modelId=...` or `-c modelId=none`.**
@@ -116,6 +119,12 @@ The server records each trip from the door, trims loops and limits the route to 
 **Companions gather fuel and leave the timing to players.**
 After preparation, bots in a human team stock up to four pieces on the rack. Each tap burns one. Bots can ask for help once per whiteout when a human is in the light. If a lone player calls instead, the nearest available bot heads for the cabin to answer.
 
+**Each completed wave restores part of the cabin.**
+Windows, porch lamps, garland and star appear in that order. The renderer reads the completed wave count from the snapshot, so players reconnect to the same scene. These are cosmetic changes within a single match.
+
+**The Cabin Journal uses events that happened in the simulation.**
+The room keeps one highlight per player and kind, favoring the closest relight and lowest-fuel feed. The client prioritizes a personal moment and a different team moment, then orders them by time. The room retains the recap for reconnects. Neither the model nor the run history receives the journal.
+
 **Sunrise uses the crew from the final snapshot.**
 Canvas draws the survivors around the fire as the sky changes. Reduced motion shows the final composition immediately. Web Audio fades the wind and plays an original piano melody built from oscillators. The player can skip to the recap at any time.
 
@@ -134,6 +143,6 @@ They were used to script screenshots of specific moments. The server ignores dev
 ## AI tools used during development
 
 - **Claude Code** (Anthropic): planning, writing the code, tests, infrastructure and documentation, running the test, balance, network and screenshot scripts, and reviewing screenshots.
-- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, Bring Me Home, companion behavior and balance tests, the sunrise animation and score, rescue feedback and match recap.
+- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, Bring Me Home, companion behavior and balance tests, the sunrise animation and score, cabin restoration, Director reactions, rescue feedback and the Cabin Journal.
 - **OpenAI image generation** produced the title and lobby background [winter-night.png](client/public/winter-night.png). The prompt described a moonlit alpine forest in gouache, two travelers in orange and blue parkas, and a lantern-lit cabin, with dark space at left for the menu.
 - **Amazon Bedrock (Nova Micro)** runs inside the game as the Blizzard Director. It was not called during development, because no working AWS credentials were available. See the README.

@@ -1,6 +1,7 @@
 import { CONFIG, type ItemKind, type MarkKind } from '../../shared/src/config';
 import type { PlayerView, ServerEvent, ServerMsg, Snapshot } from '../../shared/src/protocol';
 import { buildWorld, insideCabin, type World } from '../../shared/src/world';
+import { journal } from './journal';
 import { Audio } from './audio';
 import { Net } from './net';
 import { drawItem, PLAYER_COLORS, Renderer, type Mark, type Pulse } from './render';
@@ -34,6 +35,13 @@ let reconnectDeadline: number | null = null;
 let fedOnce = false;
 let endTimer = 0;
 let dawnStart = 0;
+let forecast: Extract<ServerMsg, { t: 'director' }> | null = null;
+const restorations = [
+	'Frost melts from the windows',
+	'Porch lanterns light the steps',
+	'The garland glows above the windows',
+	'A golden star shines over the cabin',
+];
 function seeRecap(): void {
 	clearTimeout(endTimer);
 	show('end');
@@ -237,6 +245,7 @@ net.onMessage = (msg: ServerMsg) => {
 			serverPrompt = null;
 			feedFlash = 0;
 			dawnStart = 0;
+			forecast = null;
 			audio.resetNight();
 			actPressed = false;
 			facing.clear();
@@ -252,8 +261,8 @@ net.onMessage = (msg: ServerMsg) => {
 		case 'snapshot': onSnapshot(msg); break;
 		case 'event': onEvent(msg.e); break;
 		case 'director':
-			banner(msg.reason, `Next wave · ${modName(msg.modifier)}`, 7000,
-				`Blizzard Director · ${msg.source === 'bedrock' ? 'Amazon Bedrock' : 'Local rules'} · ${msg.mood}`);
+			forecast = msg;
+			if (snap?.phase === 'lull') showForecast(snap);
 			break;
 		case 'ended': showEnd(msg); break;
 		case 'error':
@@ -299,7 +308,17 @@ function renderLobby(msg: Extract<ServerMsg, { t: 'lobby' }>): void {
 	}
 }
 
+function showForecast(s: Snapshot): void {
+	if (!forecast || s.home) return;
+	const msg = forecast;
+	forecast = null;
+	banner(msg.reason, `Next wave · ${modName(msg.modifier)}`, 7000,
+		`Blizzard Director · ${msg.source === 'bedrock' ? 'Amazon Bedrock' : 'Local rules'} · ${msg.mood}`);
+}
+
 function onSnapshot(s: Snapshot): void {
+	if (s.phase === 'lull') showForecast(s);
+	else forecast = null;
 	if (s.home?.kind !== snap?.home?.kind) {
 		if (s.home?.kind === 'call') audio.distress();
 		if (s.home?.kind === 'trail') audio.bell();
@@ -351,6 +370,7 @@ function onEvent(e: ServerEvent): void {
 		case 'prompt': serverPrompt = { text: e.text, until: now + 4000 }; break;
 		case 'phase':
 			if (e.phase !== 'won') audio.phase();
+			if (e.phase === 'lull' && restorations[e.wave - 1]) toast(restorations[e.wave - 1], 'good');
 			if (e.phase === 'wave') banner(`Wave ${e.wave}`, e.wave === 5 ? 'the last and longest night' : `${CONFIG.phases.waves[e.wave - 1].duration} seconds of storm`, 3000);
 			break;
 	}
@@ -689,6 +709,16 @@ function showEnd(msg: Extract<ServerMsg, { t: 'ended' }>): void {
 	$('end-eyebrow').textContent = `${msg.wavesSurvived} of ${CONFIG.phases.waves.length} waves survived`;
 	$('end-title').textContent = msg.result === 'won' ? 'Dawn breaks' : 'The storm won';
 	$('end-cause').textContent = msg.cause;
+	$('end-cause').classList.toggle('hidden', msg.result === 'won' || !msg.moments.length);
+	const entries = $('journal-entries');
+	entries.replaceChildren();
+	for (const moment of journal(msg, myId)) {
+		const row = document.createElement('li');
+		const time = document.createElement('span');
+		time.textContent = `${Math.floor(moment.at / 60)}:${String(moment.at % 60).padStart(2, '0')}`;
+		row.append(time, moment.text);
+		entries.append(row);
+	}
 	const facts = $('end-facts');
 	facts.textContent = '';
 	const fact = (label: string, value: string) => { const d = document.createElement('span'); d.textContent = `${label} `; const b = document.createElement('b'); b.textContent = value; d.appendChild(b); facts.appendChild(d); };
@@ -763,7 +793,7 @@ function frame(now: number): void {
 		renderer.draw({
 			target: tutorialTarget(local), home: snap.home, rack: snap.rack,
 			now, dt, me: meView, mePos, strides, players, colorOf,
-			items: snap.items, lanterns: snap.lanterns, sled: snap.sled, fuel: snap.fuel, phase: snap.phase, wave: snap.wave,
+			items: snap.items, lanterns: snap.lanterns, sled: snap.sled, fuel: snap.fuel, phase: snap.phase, wave: snap.wave, wavesSurvived: snap.wavesSurvived,
 			gust: snap.gust, marks, pulses, inCabin, feedFlash, facing, aim: aiming ? renderer.screenToWorldAngle(mouse.x, mouse.y) : null,
 		});
 		const nearH = world ? Math.max(0, 1 - Math.hypot(mePos.x - world.hearth.x, mePos.y - world.hearth.y) / 600) : 0;

@@ -80,6 +80,7 @@ export class Room {
 		this.send(seat, this.lobbyMsg());
 		this.send(seat, { t: 'started', seed: this.game.seed });
 		this.send(seat, this.game.snapshotFor(seat.id));
+		if (this.game.phase === 'lull' && this.game.lastDirector) this.send(seat, { t: 'director', ...this.game.lastDirector });
 		if (this.recap) this.send(seat, this.recap);
 	}
 
@@ -139,7 +140,7 @@ export class Room {
 		}
 		game.onDirectorNeeded = (input) => {
 			this.director.choose(input).then((choice) => {
-				if (this.game === game) game.applyDirector(choice);
+				if (this.game === game && game.wave === input.wave) game.applyDirector(choice);
 			}).catch(() => undefined);
 		};
 		this.game = game;
@@ -159,8 +160,7 @@ export class Room {
 		for (const e of g.events) {
 			this.broadcast({ t: 'event', e });
 			if (e.kind === 'phase' && e.phase === 'lull' && g.lastDirector) {
-				const input = g.directorInput();
-				this.broadcast({ t: 'director', modifier: g.lastDirector.modifier, reason: g.lastDirector.reason, source: g.lastDirector.source, mood: input.mood });
+				this.broadcast({ t: 'director', ...g.lastDirector });
 			}
 		}
 		g.events.length = 0;
@@ -173,7 +173,7 @@ export class Room {
 	private finish(g: Game): void {
 		const stats = [...g.players.values()].map((p) => p.stats);
 		const result = g.result!;
-		this.recap = { t: 'ended', result: result.result, cause: result.cause, stats, lowestFuel: Math.round(g.lowestFuel), wavesSurvived: g.wavesSurvived(), duration: Math.round(g.elapsed) };
+		this.recap = { t: 'ended', result: result.result, cause: result.cause, moments: g.log.moments(), stats, lowestFuel: Math.round(g.lowestFuel), wavesSurvived: g.wavesSurvived(), duration: Math.round(g.elapsed) };
 		this.broadcast(this.recap);
 		metrics.count(result.result === 'won' ? 'MatchWon' : 'MatchLost');
 		this.store.saveRun({

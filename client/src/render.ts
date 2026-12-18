@@ -26,6 +26,7 @@ export interface Scene {
 	fuel: number;
 	phase: Phase;
 	wave: number;
+	wavesSurvived: number;
 	gust: 'none' | 'warning' | 'active';
 	marks: Mark[];
 	pulses: Pulse[];
@@ -290,20 +291,39 @@ export class Renderer {
 		}
 		for (const c of this.wallChunks) if (this.visible((c.x0 + c.x1) / 2, c.y1, 120)) list.push({ y: c.y1, f: () => this.drawWallChunk(c) });
 		const back = world.cabin.y + CONFIG.cabin.wall;
+		const lit = s.fuel > 0;
 		for (const offset of [-55, 0, 55]) list.push({ y: back + 1, f: () => {
 			this.upright(world.hearth.x + offset, back);
 			const ctx = this.ctx;
 			ctx.fillStyle = '#301c23';
 			ctx.fillRect(-14, -28, 28, 25);
-			ctx.fillStyle = s.fuel > 0 ? '#ffac39' : '#4b6280';
+			const frosted = !!offset && !s.wavesSurvived;
+			ctx.fillStyle = frosted ? '#698bac' : lit ? '#ffac39' : '#4b6280';
 			for (const x of [-11, 1]) for (const y of [-25, -15]) ctx.fillRect(x, y, 10, 8);
 			ctx.fillStyle = '#a06032'; ctx.fillRect(-16,-7,32,3);
 			ctx.fillStyle = '#e3f2ff'; ctx.fillRect(-16,-30,32,4);
-			if (s.fuel > 0) {
+			if (frosted) {
+				ctx.fillStyle = '#d7f7ffb0';
+				for (const x of [-11, 1]) {
+					ctx.fillRect(x, -25, 10, 3);
+					ctx.beginPath(); ctx.moveTo(x, -22); ctx.lineTo(x + 2, -17); ctx.lineTo(x + 6, -22); ctx.fill();
+				}
+			} else if (lit) {
 				const glow = ctx.createRadialGradient(0,-16,0,0,-16,34);
 				glow.addColorStop(0, '#ffde7a70'); glow.addColorStop(1, '#ff921400');
 				ctx.fillStyle = glow; ctx.fillRect(-34,-50,68,68);
 			}
+		} });
+		if (s.wavesSurvived >= 2) {
+			const porch = world.cabin.y + world.cabin.h;
+			for (const side of [-1, 1]) list.push({ y: porch + 1, f: () => {
+				this.upright(world.hearth.x + side * 44, porch);
+				this.drawPorchLamp(lit);
+			} });
+		}
+		if (s.wavesSurvived >= 3) list.push({ y: back + 2, f: () => {
+			this.upright(world.hearth.x, back, WALL_H + 13);
+			this.drawGarland(s, lit);
 		} });
 		for (const p of s.players) if (p.s === 'ok') list.push({ y: p.id === s.me?.id ? s.mePos.y : p.y, f: () => this.drawPlayer(p, s) });
 		for (const l of s.lanterns) list.push({ y: l.y, f: () => this.drawLanternPost(l, s) });
@@ -312,6 +332,62 @@ export class Renderer {
 		for (const d of list) d.f();
 		this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 		this.ctx.globalAlpha = 1;
+	}
+
+	private drawPorchLamp(lit: boolean): void {
+		const c = this.ctx;
+		c.fillStyle = '#351d24';
+		c.fillRect(-4, -31, 8, 30);
+		c.fillRect(-9, -40, 18, 20);
+		c.fillStyle = '#bf753c'; c.fillRect(-7, -39, 14, 16);
+		c.fillStyle = lit ? '#ffe994' : '#605569'; c.fillRect(-5, -37, 10, 12);
+		c.fillStyle = '#392333';
+		c.beginPath(); c.moveTo(-11, -39); c.lineTo(0, -49); c.lineTo(11, -39); c.fill();
+		c.fillStyle = '#e0effa';
+		c.beginPath(); c.ellipse(0, -45, 8, 3, 0, 0, Math.PI * 2); c.fill();
+		if (lit) {
+			const halo = c.createRadialGradient(0, -31, 1, 0, -31, 32);
+			halo.addColorStop(0, '#ffdf7980'); halo.addColorStop(1, '#ff982300');
+			c.fillStyle = halo; c.fillRect(-32, -63, 64, 64);
+		}
+	}
+
+	private drawGarland(s: Scene, lit: boolean): void {
+		const c = this.ctx;
+		c.save();
+		const time = reducedMotion.matches ? 0 : s.now / 700;
+		for (const side of [-1, 1]) {
+			for (let i = 0; i <= 28; i++) {
+				const x = side * i * 3, y = Math.sin(i * Math.PI / 28) * 11;
+				c.fillStyle = i % 2 ? '#18403e' : '#276354';
+				c.beginPath(); c.ellipse(x, y, 6, 3.5, side * .7, 0, Math.PI * 2); c.fill();
+				if (i % 4 !== 2) continue;
+				c.fillStyle = lit ? ['#ff7973', '#ffe078', '#8cedce'][(i >> 2) % 3] : '#7b6065';
+				c.beginPath(); c.arc(x, y + 4, 3, 0, Math.PI * 2); c.fill();
+				if (lit) {
+					c.fillStyle = '#fff8c9';
+					c.beginPath(); c.arc(x, y + 4, 1.4 + .6 * Math.sin(i + time), 0, Math.PI * 2); c.fill();
+				}
+			}
+		}
+		if (s.wavesSurvived >= 4) {
+			c.translate(0, -4);
+			if (lit) {
+				const halo = c.createRadialGradient(0, 0, 2, 0, 0, 38);
+				halo.addColorStop(0, '#ffdf79df'); halo.addColorStop(1, '#ff942300');
+				c.fillStyle = halo; c.fillRect(-38, -38, 76, 76);
+			}
+			c.beginPath();
+			for (let i = 0; i < 10; i++) {
+				const radius = i % 2 ? 6 : 14;
+				const a = i * Math.PI / 5;
+				c.lineTo(radius * Math.sin(a), -radius * Math.cos(a));
+			}
+			c.closePath();
+			c.fillStyle = lit ? '#fff2a2' : '#b79a65'; c.fill();
+			c.lineWidth = 1.8; c.strokeStyle = '#df862c'; c.stroke();
+		}
+		c.restore();
 	}
 
 	private drawPine(t: { x: number; y: number; r: number }, i: number, s: Scene, sway: number): void {

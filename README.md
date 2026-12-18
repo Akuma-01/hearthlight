@@ -30,10 +30,11 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 - **Two slots.** You can't carry everything, so the team ends up with runners, gatherers and someone minding the fire without anyone assigning roles.
 - **Downed.** At zero warmth you collapse and have 30 s. A teammate can light a flare next to you, or drag you into the light, where you get up after 3 s. If nobody comes, you drift as a spirit light that shows the team nearby fuel, then respawn at the next lull. Solo players get one automatic self-revive per match.
 - **Gusts.** Wind and snow rise for 3 s, then a whiteout cuts your sight to almost nothing for 5 s.
-- **The Blizzard Director.** Between waves it looks at how the team did and picks the next wave's twist: a headwind on the way home, a freezing mist that halves lantern light, or, for a struggling team, a far-off supply sled of coal that takes two players to open.
+- **The Blizzard Director** remembers successful guides, rescues, relights, lanterns and coal use during each wave. A [forecast](docs/screens/25-forecast.png) can echo your bell rescue. A thriving crew that places lanterns might face freezing mist, which halves their reach. Headwinds slow the trip home. A struggling team can get a distant sled of coal that takes two people to open.
+- **The cabin changes** after each wave. Frost clears from the windows, lanterns light the steps, a garland appears, and a gold star completes the [restored cabin](docs/screens/26-restored-cabin.png). These decorations reset with each match and leave the playable light radius unchanged.
 - **You win** if the fire is still burning when wave 5 ends. **You lose** if it stays out for 5 s, or if everyone is down at once.
 
-Survive all five waves to see [the crew at sunrise](docs/screens/24-dawn.png). Press Esc or select **See recap** to skip ahead.
+Survive all five waves to see [the crew at sunrise](docs/screens/24-dawn.png). Press Esc or select **See recap** to skip ahead. Win or lose, the [Cabin Journal](docs/screens/27-cabin-journal.png) tells the story from your seat, including who answered the bell or how close the fire came to going out.
 
 ## Run it locally
 
@@ -144,7 +145,7 @@ Run `npm run destroy` when you're done and the ongoing cost goes to zero.
 
 **The client feels instant anyway.** It predicts its own movement with the same `shared/` movement code the server runs, then reconciles against each snapshot by replaying unacknowledged inputs. Other players are drawn 150 ms in the past, interpolated between snapshots.
 
-**The Director can't break the game.** Code decides which modifiers are allowed. The model only picks one from that list and writes a line of flavour text. The model gets numbers only, never names. Anything slow, failed or malformed falls back to rules.
+**The Director can't break the game.** Code decides which modifiers are allowed. The model only picks one from that list and writes a line of flavour text. The model gets team totals, mood and modifier IDs. It receives no player names or seat IDs. Anything slow, failed or malformed falls back to rules.
 
 The details, and what went wrong along the way, are in [docs/WRITEUP.md](docs/WRITEUP.md). Every change from the original design doc is in [DECISIONS.md](DECISIONS.md).
 
@@ -158,10 +159,10 @@ hearthlight/
                      director.ts (Bedrock), store.ts (DynamoDB / memory),
                      metrics.ts
   server/src/sim/    game.ts (authoritative simulation), bots.ts,
-                     footsteps.ts, director-rules.ts, headless.ts
+                     footsteps.ts, night-log.ts, director-rules.ts, headless.ts
   server/test/       Vitest simulation and multiplayer tests
   client/src/        main.ts (screens, input, HUD), net.ts, sync.ts
-                     (prediction and interpolation), render.ts, dawn.ts, audio.ts
+                     (prediction and interpolation), render.ts, dawn.ts, journal.ts, audio.ts
   client/public/     self-hosted fonts, favicon
   infra/             CDK app and stack
   scripts/           balance.ts, companions.ts, netsim.ts, scenes.mjs (screenshots)
@@ -172,16 +173,16 @@ hearthlight/
 
 What I ran, and the results:
 
-- **Unit tests:** 32 simulation tests and 7 multiplayer regression tests pass. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
-- **Companion balance** came from 50 seeded matches per strategy with two bots and a stationary scripted player. Idling won 0 matches. Checking the rack every two seconds and feeding at 70 fuel or below won 36. Adding an answer one second after each bell when fuel exceeded 15 won 41. A companion called during the first minute on 42 maps. These runs used the rules Director.
+- **All 48 tests pass**, covering 32 simulation cases, 8 journal and Director cases, and 8 multiplayer regressions. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
+- **Companion balance** came from 50 seeded matches per strategy with two bots and a stationary scripted player. Idling won 0 matches. Checking the rack every two seconds and feeding at 70 fuel or below won 37. Adding an answer one second after each bell when fuel exceeded 15 won 39. A companion called during the first minute on 42 maps. These runs used the rules Director.
 - **All-bot balance** used 50 matches per team size. In these runs every bot can feed the fire directly.
 
   | Team | Win rate | Wins below 15 fuel | Median lowest fuel in wins |
   |---|---|---|---|
-  | 1 | 54% | 12 | 34 |
-  | 2 | 72% | 14 | 36 |
-  | 3 | 60% | 9 | 36 |
-  | 4 | 60% | 10 | 28 |
+  | 1 | 54% | 15 | 12 |
+  | 2 | 68% | 11 | 26 |
+  | 3 | 54% | 7 | 28 |
+  | 4 | 54% | 12 | 16 |
 
 - **Network:** In 30-second local runs with 1, 2 and 4 clients, each received 10 snapshots per second. The largest per-client p95 correction was 0.10 units and the largest single correction was 8.03 units. A player is 22 units wide. Reproduce the four-client scenario with `npm run netsim -- 4 60 30 30` (clients, minimum one-way delay in ms, added jitter in ms, duration in seconds).
 - **Reconnect:** Two local Chromium tabs shared a cabin. After a socket drop, the first input resumed at the server's next sequence number. After refreshing and rejoining, the same player moved and the other tab saw the movement.
@@ -191,7 +192,7 @@ What I ran, and the results:
 What I could **not** test:
 
 - **The AWS deployment.** The credentials in the build environment were placeholders, rejected by STS, so the stack has never been deployed.
-- **Real Bedrock calls.** Only the timeout, error and fallback paths have run.
+- **Real Bedrock calls.** Local tests used a mocked model response and the rules fallback.
 - **Several real people on separate networks.** Multiplayer was tested with scripted clients and multiple local browser windows.
 - **Load.** I didn't measure how many rooms one t4g.micro can carry.
 

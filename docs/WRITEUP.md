@@ -76,9 +76,9 @@ Node runs JavaScript on one thread, and the design leans on that instead of figh
 The brief asks for an AI that adapts the storm without being able to ruin a match. The trick is that the model never decides anything code can't check.
 
 ```
-wave ends in 10 s ──> code builds DirectorInput (numbers only)
+wave ends in 10 s ──> code builds DirectorInput (team totals, mood, modifiers)
                       code classifies: cruising / steady / struggling
-                      code lists allowed modifiers (never the previous one,
+                      code lists allowed modifiers (only steady can repeat,
                       sled only for 2+ players and only when struggling)
                              │
                              ▼
@@ -98,15 +98,15 @@ wave ends in 10 s ──> code builds DirectorInput (numbers only)
                                               │
                                     strip odd characters, cut to 90
                                               ▼
-                                      used at the lull
+                                     re-check at lull ─── fail ──> rules
 ```
 
 The limits, layer by layer:
 
-1. **No personal data in.** The input is wave number, fuel, average warmth, downs, fuel change, reserve fuel, team size, the previous modifier and the allowed ids. Names, ids and anything a player typed never reach the prompt.
+1. **No personal data in.** The model gets team totals, mood and modifier IDs. Counts of successful guides, rescues, lantern placements, relights and coal feeds let it respond to what happened. Player names, seat IDs and the Cabin Journal stay out of the prompt.
 2. **The model chooses, code decides the menu.** The tool schema's `modifier` field is an enum of the allowed ids for this call. A model that ignores the schema still gets rejected by the Zod parse.
 3. **The model sets no numbers.** Headwind strength, mist strength, sled distance and coal count all come from config. The worst a "malicious" answer can do is pick a modifier the rules already allowed.
-4. **Re-validated on arrival.** By the time the answer lands, the team's state may have changed. The choice is checked against the allowed list computed from the state at that moment. Answers for an earlier game (after a rematch) or outside a wave are dropped.
+4. **Re-validated on arrival.** By the time the answer lands, the team's state may have changed. The choice is checked against the allowed list computed from the state at that moment. The server checks once more at the lull. Answers for an earlier game or wave are dropped.
 5. **Text is sanitised.** The reason is shown on screen, so anything that isn't a letter, number, punctuation or a space is removed and it's cut to 90 characters. The client sets it with `textContent`, never as HTML.
 6. **It can't stall the game.** The call starts 10 s before the lull and has 3 s. If there is no valid answer when the lull begins, the rule-based pick is used on the spot. The banner says which source decided, and `DirectorFallback` is a CloudWatch metric.
 7. **It's optional.** Deploy with `-c modelId=none` (see the README) and the IAM policy doesn't even include Bedrock.

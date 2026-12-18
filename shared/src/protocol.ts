@@ -57,6 +57,7 @@ export interface Snapshot {
 	ackSeq: number;
 	phase: Phase;
 	wave: number;
+	wavesSurvived: number;
 	timeLeft: number;
 	fuel: number;
 	relightSeconds?: number;
@@ -70,6 +71,13 @@ export interface Snapshot {
 	lanterns: LanternView[];
 	sled: { x: number; y: number; open: boolean } | null;
 }
+
+export type NightMoment = { at: number; by: string } & (
+	| { kind: 'guide' | 'rescue'; who: string }
+	| { kind: 'relight'; secondsLeft: number }
+	| { kind: 'stoke'; fuel: number; item: 'wood' | 'coal' }
+	| { kind: 'lantern' | 'secondWind' | 'lost' }
+);
 
 export interface PlayerStats { id: string; name: string; bot: boolean; fuelCarried: number; guides?: number; rescues: number; downs: number; coal: number; }
 
@@ -96,6 +104,6 @@ export type ServerMsg =
 	| Snapshot
 	| { t: 'event'; e: ServerEvent }
 	| { t: 'director'; modifier: ModifierId; reason: string; source: 'bedrock' | 'rules'; mood: 'cruising' | 'steady' | 'struggling' }
-	| { t: 'ended'; result: 'won' | 'lost'; cause: string; stats: PlayerStats[]; lowestFuel: number; wavesSurvived: number; duration: number }
+	| { t: 'ended'; result: 'won' | 'lost'; cause: string; moments: NightMoment[]; stats: PlayerStats[]; lowestFuel: number; wavesSurvived: number; duration: number }
 	| { t: 'pong'; ts: number }
 	| { t: 'error'; code: string; message: string };

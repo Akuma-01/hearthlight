@@ -91,8 +91,26 @@ describe('multiplayer input', () => {
 		expect(player.inputs).toHaveLength(0);
 	});
 
+	it('restores the cabin stage and original forecast on a mid-lull reconnect', () => {
+		const { room, game, player, original, token } = startRoom();
+		game.timeLeft = 0;
+		room.tick(dt);
+		game.timeLeft = 0;
+		room.tick(dt);
+		const forecast = game.lastDirector;
+		expect(forecast).toBeTruthy();
+		room.detach(player.id, original);
+		const replacement = socket();
+		room.resume(room.reattach(token, replacement)!);
+		const messages = vi.mocked(replacement.send).mock.calls.map(([data]) => JSON.parse(String(data)));
+		expect(messages.at(-2)).toMatchObject({ t: 'snapshot', wavesSurvived: 1, phase: 'lull' });
+		expect(messages.at(-1)).toEqual({ t: 'director', ...forecast });
+	});
+
 	it('sends the final snapshot and recap when the match ended during a disconnect', () => {
 		const { room, game, player, original, token } = startRoom();
+		player.slots[0] = 'wood';
+		game.use(player.id, 0);
 		room.detach(player.id, original);
 		game.fuel = 0;
 		for (let i = 0; i < CONFIG.hearth.deadGrace * CONFIG.tickHz + 2; i++) room.tick(dt);
@@ -102,6 +120,7 @@ describe('multiplayer input', () => {
 		expect(messages.map((m) => m.t)).toEqual(['lobby', 'started', 'snapshot', 'ended']);
 		expect(messages[2].phase).toBe('lost');
 		expect(messages[3].result).toBe('lost');
+		expect(messages[3].moments).toMatchObject([{ kind: 'stoke', by: player.id }]);
 	});
 
 	it('holds the seat for 30 seconds of elapsed time across wall clock corrections', () => {

@@ -1,5 +1,6 @@
 import { CONFIG, lightRadius, teamBurnFactor, type ItemKind, type MarkKind, type ModifierId, type Phase, type PlayerState } from '../../../shared/src/config';
 import { step, type MoverState } from '../../../shared/src/movement';
+import { NightLog, emptyWave } from './night-log';
 import { Footsteps, onTrail } from './footsteps';
 import type { HomeView, ItemView, LanternView, PlayerStats, PlayerView, ServerEvent, Snapshot } from '../../../shared/src/protocol';
 import { mulberry32 } from '../../../shared/src/rng';
@@ -85,6 +86,8 @@ export class Game {
 	}
 	private spawnTimer = 0;
 	private veins: { x: number; y: number }[] = [];
+	readonly log = new NightLog();
+	private get moment() { return { at: Math.floor(this.elapsed + 1e-8) }; }
 	private waveStartFuel: number = CONFIG.hearth.start;
 	private downsThisWave = 0;
 	private completedWaves = 0;
@@ -277,6 +280,10 @@ export class Game {
 		p.feedCd = 0.35;
 		p.stats.fuelCarried += amount;
 		if (k === 'coal') p.stats.coal++;
+		if (before === 0) {
+			const secondsLeft = Math.max(.1, r1(CONFIG.hearth.deadGrace - this.fuelZeroFor));
+			this.log.record({ ...this.moment, kind: 'relight', by: p.id, secondsLeft });
+		} else this.log.record({ ...this.moment, kind: 'stoke', by: p.id, item: k, fuel: Math.ceil(before) });
 		this.emit({ kind: 'feed', by: p.id, item: k, amount: Math.round(this.fuel - before) });
 	}
 
@@ -290,6 +297,7 @@ export class Game {
 			p.slots[slot] = null;
 			const id2 = this.nextId++;
 			this.lanterns.set(id2, { id: id2, x: p.x, y: p.y, life: CONFIG.lantern.life });
+			this.log.record({ ...this.moment, kind: 'lantern', by: id });
 			this.emit({ kind: 'lantern', x: p.x, y: p.y });
 		} else if (k === 'flare') {
 			const target = this.nearest([...this.players.values()].filter((o) => o.id !== p.id && o.state === 'downed'), p, CONFIG.interactRange * 1.5);
@@ -370,6 +378,7 @@ export class Game {
 		if (dist(runner, this.world.hearth) < lightRadius(this.fuel)) {
 			const guide = this.players.get(h.by);
 			if (guide) guide.stats.guides = (guide.stats.guides ?? 0) + 1;
+			this.log.record({ ...this.moment, kind: 'guide', who: runner.id, by: h.by });
 			this.emit({ kind: 'homecoming', who: runner.id, by: h.by });
 			this.home = undefined;
 		}
@@ -456,7 +465,10 @@ export class Game {
 			const d = this.players.get(p.draggedBy);
 			if (d) this.releaseDrag(d);
 		}
-		if (by) by.stats.rescues++;
+		if (by) {
+			by.stats.rescues++;
+			this.log.record({ ...this.moment, kind: 'rescue', who: p.id, by: by.id });
+		}
 		this.emit({ kind: 'revived', who: p.id, by: by?.id ?? null });
 	}
 
@@ -500,7 +512,10 @@ export class Game {
 			} else if (p.state === 'downed') {
 				if (p.selfReviveTimer > 0) {
 					p.selfReviveTimer -= dt;
-					if (p.selfReviveTimer <= 0) this.revive(p, CONFIG.downed.soloSelfReviveWarmth, null);
+					if (p.selfReviveTimer <= 0) {
+						this.log.record({ ...this.moment, kind: 'secondWind', by: p.id });
+						this.revive(p, CONFIG.downed.soloSelfReviveWarmth, null);
+					}
 					continue;
 				}
 				p.downTimer -= dt;
@@ -531,6 +546,7 @@ export class Game {
 		}
 		p.state = 'spirit';
 		p.warmth = 0;
+		this.log.record({ ...this.moment, kind: 'lost', by: p.id });
 		this.emit({ kind: 'lost', who: p.id });
 	}
 
@@ -675,6 +691,7 @@ export class Game {
 		this.timeLeft += CONFIG.phases.waves[this.wave - 1].duration;
 		this.gust = 'none';
 		this.gustTimer = 12 + this.rand() * 6;
+		this.log.wave = emptyWave();
 		this.waveStartFuel = this.fuel;
 		this.downsThisWave = 0;
 		this.directorRequested = false;
@@ -686,19 +703,21 @@ export class Game {
 	}
 
 	private startLull(): void {
+		const input = this.directorInput();
+		const choice = this.nextModifier?.source === 'bedrock' && allowedModifiers(input).includes(this.nextModifier.modifier)
+			? this.nextModifier : { ...ruleBasedChoice(input), source: 'rules' as const };
 		this.phase = 'lull';
 		this.timeLeft += CONFIG.phases.lull;
 		this.gust = 'none';
 		this.respawnSpirits();
-		const choice = this.nextModifier ?? { ...ruleBasedChoice(this.directorInput()), source: 'rules' as const };
 		this.nextModifier = null;
 		this.modifier = choice.modifier;
 		this.modifierHistory.push(choice.modifier);
 		this.emit({ kind: 'phase', phase: 'lull', wave: this.wave });
-		this.lastDirector = choice;
+		this.lastDirector = { ...choice, mood: input.mood };
 	}
 
-	lastDirector: DirectorChoice | null = null;
+	lastDirector: (DirectorChoice & { mood: DirectorInput['mood'] }) | null = null;
 
 	applyDirector(choice: DirectorChoice): boolean {
 		if (this.phase !== 'wave' || !this.directorRequested) return false;
@@ -724,6 +743,7 @@ export class Game {
 			downsLastWave: this.downsThisWave,
 			fuelChange: Math.round(this.fuel - this.waveStartFuel),
 			teamSize: this.teamSize,
+			lastWave: { ...this.log.wave },
 			previous: [...this.modifierHistory],
 			mood: 'steady',
 		};
@@ -809,6 +829,7 @@ export class Game {
 			ackSeq: viewer?.ackSeq ?? 0,
 			phase: this.phase,
 			wave: this.wave,
+			wavesSurvived: this.wavesSurvived(),
 			timeLeft: Math.max(0, Math.round(this.timeLeft * 10) / 10),
 			fuel: Math.round(this.fuel * 10) / 10,
 			relightSeconds: this.fuel <= 0 ? Math.max(0, Math.ceil(CONFIG.hearth.deadGrace - this.fuelZeroFor)) : undefined,

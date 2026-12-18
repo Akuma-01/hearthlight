@@ -1,3 +1,4 @@
+import type { NightLog } from './night-log';
 import type { ModifierId } from '../../../shared/src/config';
 
 export type Mood = 'cruising' | 'steady' | 'struggling';
@@ -12,6 +13,7 @@ export interface DirectorInput {
 	teamSize: number;
 	previous: ModifierId[];
 	mood: Mood;
+	lastWave?: NightLog['wave'];
 }
 
 export interface DirectorChoice {
@@ -46,9 +48,25 @@ const LINES: Record<ModifierId, string[]> = {
 
 export function ruleBasedChoice(i: DirectorInput): Omit<DirectorChoice, 'source'> {
 	const allowed = allowedModifiers(i);
-	const pick = i.mood === 'cruising'
-		? allowed.find((m) => m !== 'steady_storm') ?? 'steady_storm'
-		: allowed[0];
+	const w = i.lastWave;
+	const pick = w?.lanterns && allowed.includes('freezing_mist') ? 'freezing_mist' : allowed[0];
 	const lines = LINES[pick];
-	return { modifier: pick, reason: lines[i.wave % lines.length] };
+	let reason = lines[i.wave % lines.length];
+	// The storm remembers one thing the crew actually did, even without a model.
+	if (w?.relights) reason = 'I watched your last ember die. Somehow you found another.';
+	else if (w?.rescues) reason = 'I took one of you down. You went back through the cold for them.';
+	else if (w?.guides) {
+		const echoes = [
+			pick === 'headwind_gust' ? 'Your bell showed me the way home, too. Feel the wind turn.'
+				: 'I buried your footprints. You lit them all the way home.',
+			'Even under all this snow I can still hear your bell.',
+			'I followed your golden tracks. They led me straight to your door.',
+			'Your bell called them home. Can it wake the sun?',
+		];
+		reason = echoes[(i.wave - 1 + echoes.length) % echoes.length];
+	} else if (w?.lanterns && pick === 'freezing_mist') reason = 'I saw your lanterns bloom. Let’s see how far they shine in mist.';
+	else if (w?.coal) reason = i.wave % 2 ? 'I saw you feed the hearth coal. I can wait.' : 'That coal bought you time. I have all night.';
+	else if (i.downsLastWave) reason = 'I saw you fall in the snow. Keep the fire close.';
+	else if (i.fuelChange < -25) reason = 'I watched the light draw back from the trees. Mind the embers.';
+	return { modifier: pick, reason };
 }

@@ -22,6 +22,8 @@ export const BOT_NAMES = ['Ember', 'Birch', 'Tallow', 'Wick'];
 
 export class BotDriver {
 	private brains = new Map<string, Brain>();
+	private calledThisGust = false;
+	private answering?: string;
 
 	constructor(private game: Game, private rand: () => number = Math.random) { }
 
@@ -37,6 +39,7 @@ export class BotDriver {
 
 	tick(dt: number): void {
 		if (!this.game.running) return;
+		if (this.game.hasHuman) this.coordinateBell();
 		const claimed = new Set<number>();
 		for (const b of this.brains.values()) if (b.targetItem !== null) claimed.add(b.targetItem);
 		for (const [id, b] of this.brains) {
@@ -47,6 +50,33 @@ export class BotDriver {
 			b.seq++;
 			this.game.queueInput(id, { seq: b.seq, dx, dy, act });
 			if (use !== null) this.game.use(id, use);
+		}
+	}
+
+	private coordinateBell(): void {
+		const g = this.game;
+		this.answering = undefined;
+		if (g.gust === 'none') this.calledThisGust = false;
+		const crew = [...g.players.values()];
+		const helpers = crew.filter(p => p.bot && p.state === 'ok' && !p.dragging);
+		if (g.home?.kind === 'call' && !g.players.get(g.home.runner)?.bot) {
+			// A lone human can ask the nearest companion to run back and answer.
+			if (crew.some(p => !p.bot && p.id !== g.home?.runner && p.connected && p.state === 'ok')) return;
+			const helper = helpers.sort((a, b) => dist(a, g.world.hearth) - dist(b, g.world.hearth))[0];
+			if (helper && g.fuel > CONFIG.pulse.cost) {
+				if (insideCabin(g.world, helper.x, helper.y)) g.guide(helper.id, g.home.call);
+				else this.answering = helper.id;
+			}
+			return;
+		}
+		if (g.gust !== 'active' || this.calledThisGust || g.home || g.pulseCd > 0) return;
+		// Keep the bell free for a stranded player if everyone is out of the light.
+		if (!crew.some(p => !p.bot && p.connected && p.state === 'ok' && g.inLight(p.x, p.y))) return;
+		const runner = helpers.filter(p => !g.inLight(p.x, p.y))
+			.sort((a, b) => a.warmth - b.warmth)[0];
+		if (runner) {
+			g.ring(runner.id);
+			this.calledThisGust = true;
 		}
 	}
 
@@ -67,6 +97,17 @@ export class BotDriver {
 
 		if (p.draggingId) return { ...home, ty: hearth.y + 60 };
 
+		if (this.answering === p.id) return home;
+		if (g.home?.runner === p.id) {
+			// Hold the rendezvous until the call is answered or times out.
+			if (g.home.kind === 'call') return { ...home, tx: p.x, ty: p.y };
+			const path = g.home.path;
+			const index = path.findIndex(([x, y]) => Math.hypot(x - p.x, y - p.y) < 20);
+			if (index <= 0) return home;
+			const [tx, ty] = path[index - 1];
+			return { ...home, tx, ty };
+		}
+
 		const downed = [...g.players.values()].filter((o) => o.state === 'downed' && o.id !== p.id && !o.draggedBy && o.selfReviveTimer <= 0);
 		const victim = downed.sort((a, c) => dist(p, a) - dist(p, c))[0];
 		if (victim && p.warmth > 40 && dist(p, victim) < 700) {
@@ -86,6 +127,9 @@ export class BotDriver {
 
 		const fuelSlots = p.slots.filter((k) => k === 'wood' || k === 'coal').length;
 		const full = !p.slots.includes(null);
+		if (g.rack.length >= CONFIG.rackSize && fuelSlots > 0 && full && dist(p, hearth) < CONFIG.hearthFeedRange) {
+			return { ...home, tx: p.x, ty: p.y };
+		}
 		if (fuelSlots > 0 && (full || g.fuel < 22 || b.role === 'keeper' || g.phase === 'prep')) {
 			const nearH = dist(p, hearth) < CONFIG.hearthFeedRange - 10;
 			return { tx: hearth.x, ty: hearth.y + 30, act: nearH, use: null };

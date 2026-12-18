@@ -1,6 +1,7 @@
 import { CONFIG, lightRadius, teamBurnFactor, type ItemKind, type MarkKind, type ModifierId, type Phase, type PlayerState } from '../../../shared/src/config';
 import { step, type MoverState } from '../../../shared/src/movement';
-import type { ItemView, LanternView, PlayerStats, PlayerView, ServerEvent, Snapshot } from '../../../shared/src/protocol';
+import { Footsteps, onTrail } from './footsteps';
+import type { HomeView, ItemView, LanternView, PlayerStats, PlayerView, ServerEvent, Snapshot } from '../../../shared/src/protocol';
 import { mulberry32 } from '../../../shared/src/rng';
 import { buildWorld, insideCabin, isBlocked, type World } from '../../../shared/src/world';
 import { allowedModifiers, classify, ruleBasedChoice, type DirectorChoice, type DirectorInput } from './director-rules';
@@ -26,6 +27,8 @@ export interface SimPlayer extends MoverState {
 	markCd: number;
 	stats: PlayerStats;
 }
+
+type Fuel = 'wood' | 'coal';
 
 interface Item { id: number; k: ItemKind; x: number; y: number; }
 interface Lantern { id: number; x: number; y: number; life: number; }
@@ -53,6 +56,13 @@ export class Game {
 	fuelZeroFor = 0;
 	lowestFuel: number = CONFIG.hearth.start;
 	pulseCd = 0;
+	home?: HomeView;
+	private tracks = new Map<string, Footsteps>();
+	rack: Fuel[] = [];
+	get hasHuman(): boolean {
+		for (const p of this.players.values()) if (!p.bot) return true;
+		return false;
+	}
 	pulseBeam: { angle: number; until: number } | null = null;
 	gust: 'none' | 'warning' | 'active' = 'none';
 	gustTimer = 0;
@@ -105,6 +115,7 @@ export class Game {
 			stats: { id, name, bot, fuelCarried: 0, rescues: 0, downs: 0, coal: 0 },
 		};
 		this.players.set(id, p);
+		this.tracks.set(id, new Footsteps());
 		return p;
 	}
 
@@ -118,6 +129,8 @@ export class Game {
 			if (d) { d.draggingId = null; d.dragging = false; }
 		}
 		this.players.delete(id);
+		this.tracks.delete(id);
+		if (this.home?.runner === id || (this.home?.kind === 'trail' && this.home.by === id)) this.home = undefined;
 	}
 
 	start(): void {
@@ -160,6 +173,7 @@ export class Game {
 		this.applyInputs(dt);
 		this.updateDrags();
 		this.burn(dt);
+		this.updateHome(dt);
 		this.updateWarmth(dt);
 		this.updateWorld(dt);
 		this.updatePhase(dt);
@@ -229,6 +243,11 @@ export class Game {
 				return;
 			}
 		}
+		// The rack needs a fresh tap. Holding E to feed a pack never empties it.
+		if (!p.bot && this.nearHearth(p) && p.feedCd <= 0 && this.rack.length && this.fuel < CONFIG.hearth.max
+			&& !p.slots.some(k => k === 'wood' || k === 'coal')) {
+			this.stoke(p, this.rack.shift()!);
+		}
 	}
 
 	private nearHearth(p: SimPlayer): boolean {
@@ -238,16 +257,27 @@ export class Game {
 	private feedOne(p: SimPlayer): boolean {
 		const idx = p.slots.findIndex((k) => k === 'wood' || k === 'coal');
 		if (idx < 0) return false;
-		const k = p.slots[idx]!;
+		const k = p.slots[idx] as Fuel;
+		if (p.bot && this.hasHuman && this.phase !== 'prep') {
+			if (this.rack.length >= CONFIG.rackSize) return false;
+			this.rack.push(k);
+			p.feedCd = 0.35;
+		} else {
+			if (this.fuel >= CONFIG.hearth.max) return false;
+			this.stoke(p, k);
+		}
+		p.slots[idx] = null;
+		return true;
+	}
+
+	private stoke(p: SimPlayer, k: Fuel): void {
 		const amount = CONFIG.fuelValue[k];
 		const before = this.fuel;
 		this.fuel = Math.min(CONFIG.hearth.max, this.fuel + amount);
-		p.slots[idx] = null;
 		p.feedCd = 0.35;
 		p.stats.fuelCarried += amount;
 		if (k === 'coal') p.stats.coal++;
 		this.emit({ kind: 'feed', by: p.id, item: k, amount: Math.round(this.fuel - before) });
-		return true;
 	}
 
 	use(id: string, slot: 0 | 1): void {
@@ -286,12 +316,67 @@ export class Game {
 		this.spawnItem(k, p.x + 14, p.y + 10);
 	}
 
-	pulse(id: string, angle: number): void {
+	// ---------- Bring Me Home ----------
+
+	private canRing(p: SimPlayer): boolean {
+		return this.running && this.teamSize > 1 && p.connected && p.state === 'ok'
+			&& !this.home && this.pulseCd <= 0 && !this.inLight(p.x, p.y)
+			&& !insideCabin(this.world, p.x, p.y);
+	}
+
+	ring(id: string): void {
 		const p = this.players.get(id);
-		if (!p || p.state !== 'ok' || !this.running) return;
-		if (!insideCabin(this.world, p.x, p.y) || this.pulseCd > 0 || this.fuel <= CONFIG.pulse.cost) return;
+		if (!p || !this.canRing(p)) return;
+		this.home = { kind: 'call', runner: id, call: this.tickNo, seconds: CONFIG.home.callSeconds };
+	}
+
+	private spendPulse(id: string): boolean {
+		const p = this.players.get(id);
+		if (!p?.connected || p.state !== 'ok' || !this.running || !insideCabin(this.world, p.x, p.y)
+			|| this.pulseCd > 0 || this.fuel <= CONFIG.pulse.cost) return false;
 		this.fuel -= CONFIG.pulse.cost;
 		this.pulseCd = CONFIG.pulse.cooldown;
+		return true;
+	}
+
+	guide(id: string, call: number): void {
+		const h = this.home;
+		if (h?.kind !== 'call' || h.call !== call || h.runner === id) return;
+		const runner = this.players.get(h.runner);
+		if (!runner?.connected || runner.state !== 'ok' || this.inLight(runner.x, runner.y) || !this.spendPulse(id)) return;
+		const path = this.tracks.get(runner.id)!.freeze(this.world.door, runner);
+		this.home = { kind: 'trail', runner: h.runner, by: id, path, seconds: CONFIG.home.trailSeconds, sheltered: true };
+	}
+
+	private updateHome(dt: number): void {
+		if (this.teamSize > 1) {
+			for (const p of this.players.values()) {
+				if (p.state === 'ok') this.tracks.get(p.id)!.record(p, insideCabin(this.world, p.x, p.y));
+			}
+		}
+		const h = this.home;
+		if (!h) return;
+		const runner = this.players.get(h.runner);
+		h.seconds -= dt;
+		if (!runner || runner.state !== 'ok' || h.seconds <= 0) {
+			this.home = undefined;
+			return;
+		}
+		if (h.kind === 'call') {
+			if (this.inLight(runner.x, runner.y) || !runner.connected) this.home = undefined;
+			return;
+		}
+		h.sheltered = onTrail(runner, h.path);
+		if (dist(runner, this.world.hearth) < lightRadius(this.fuel)) {
+			const guide = this.players.get(h.by);
+			if (guide) guide.stats.guides = (guide.stats.guides ?? 0) + 1;
+			this.emit({ kind: 'homecoming', who: runner.id, by: h.by });
+			this.home = undefined;
+		}
+	}
+
+	pulse(id: string, angle: number): void {
+		if (this.home || !this.spendPulse(id)) return;
 		this.pulseBeam = { angle, until: this.elapsed + 4 };
 		this.emit({ kind: 'pulse', x: this.world.hearth.x, y: this.world.hearth.y, angle });
 	}
@@ -346,6 +431,7 @@ export class Game {
 	}
 
 	private down(p: SimPlayer): void {
+		if (this.home?.runner === p.id) this.home = undefined;
 		p.state = 'downed';
 		p.warmth = 0;
 		p.downTimer = CONFIG.downed.bleedout;
@@ -407,6 +493,7 @@ export class Game {
 				let delta: number;
 				if (insideCabin(this.world, p.x, p.y)) delta = W.cabinBase + W.cabinPerFuel * this.fuel;
 				else if (this.inLight(p.x, p.y)) delta = W.gainLight;
+				else if (this.home?.kind === 'trail' && this.home.runner === p.id && this.home.sheltered) delta = 0;
 				else delta = -(this.phase === 'wave' ? W.drainOutsideWave : W.drainOutside);
 				p.warmth = Math.max(0, Math.min(W.max, p.warmth + delta * dt));
 				if (p.warmth <= 0) this.down(p);
@@ -512,6 +599,7 @@ export class Game {
 
 	private topUp(): void {
 		const counts: Record<string, number> = { wood: 0, coal: 0, oil: 0 };
+		for (const k of this.rack) counts[k]++;
 		for (const it of this.items.values()) counts[it.k] = (counts[it.k] ?? 0) + 1;
 		for (const p of this.players.values()) for (const k of p.slots) if (k) counts[k] = (counts[k] ?? 0) + 1;
 		for (const k of ['wood', 'coal', 'oil'] as const) {
@@ -623,7 +711,7 @@ export class Game {
 	directorInput(): DirectorInput {
 		const ps = [...this.players.values()];
 		const avgWarmth = ps.reduce((s, p) => s + (p.state === 'ok' ? p.warmth : 0), 0) / Math.max(1, ps.length);
-		let reserve = 0;
+		let reserve = this.rack.reduce((sum, k) => sum + CONFIG.fuelValue[k], 0);
 		for (const p of ps) for (const k of p.slots) if (k && CONFIG.fuelValue[k]) reserve += CONFIG.fuelValue[k];
 		for (const it of this.items.values()) {
 			if (CONFIG.fuelValue[it.k] && dist(it, this.world.hearth) < lightRadius(this.fuel)) reserve += CONFIG.fuelValue[it.k];
@@ -714,6 +802,9 @@ export class Game {
 		const lanterns: LanternView[] = [...this.lanterns.values()].map((l) => ({ id: l.id, x: r1(l.x), y: r1(l.y), r: lr, life: Math.ceil(l.life) }));
 		return {
 			t: 'snapshot',
+			home: this.home ? { ...this.home, seconds: r1(this.home.seconds) } : undefined,
+			canRing: viewer && this.canRing(viewer),
+			rack: this.rack.length ? [...this.rack] : undefined,
 			tick: this.tickNo,
 			ackSeq: viewer?.ackSeq ?? 0,
 			phase: this.phase,

@@ -752,12 +752,59 @@ button:active { transform: translateY(2px); }
 	color: var(--cream-dim);
 }
 
+#home {
+	position: absolute;
+	top: 114px;
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 10px 18px;
+	width: max-content;
+	max-width: 95vw;
+	border: 1px solid #ffcf76;
+	border-radius: 16px;
+	background: linear-gradient(110deg, #382637f5, #0a1a32f5 63%);
+	box-shadow: 0 8px 30px #05112260, inset 0 1px #fff1c321;
+}
+#home:not(.hidden) + #banner { opacity: 0; }
+.home-bell {
+	width: 30px;
+	height: 30px;
+	background: #ffd071;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 4V2h4v2q5 2 5 9l2 4v1H3v-1l2-4q0-7 5-9M9 20h6q-3 6-6 0M1 10q0-5 4-7l1 1q-3 3-3 6M21 10q0-3-3-6l1-1q4 2 4 7'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#home-title, #home-time { font: 700 20px var(--display); color: #ffda89; }
+#home-tip { display: block; font: 600 17px var(--label); letter-spacing: .025em; }
+#rack { color: #ffda8c; }
+#dawn { justify-content: space-between; padding: 9vh 15px 6vh; text-align: center; }
+@media (prefers-reduced-motion: no-preference) {
+	#dawn::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: #081735;
+		animation: daybreak .85s ease-out forwards;
+		pointer-events: none;
+	}
+	@keyframes daybreak { to { opacity: 0; } }
+}
+#dawn .eyebrow { font-size: clamp(15px, 2.4vh, 23px); text-shadow: 0 2px 6px #121c37; color: #ffdfa5; }
+#dawn h2 { margin: 0; font: 700 min(12vw, 10vh)/1.1 var(--display); color: #fff5de; text-shadow: 0 .06em #824e5a, 0 .08em .25em #112445; }
+#see-recap { background: #0b1d34e3; border-color: #ffdea3a8; color: var(--cream); padding: 10px 26px; border-radius: 12px; }
+@media (max-width: 680px) {
+	#home { top: 177px; gap: 8px; padding: 8px 10px; }
+	#home-title, #home-time { font-size: 16px; }
+	#home-tip { font-size: 14px; }
+}
+
 /* ---------- end ---------- */
 #end {
 	background: linear-gradient(#112a46b3, #051323e0);
 }
 #end[data-result="won"] {
-	background: linear-gradient(#fcaa6485, #332135ad);
+	background: linear-gradient(#0e1e3a40, #33213589);
 }
 #end[data-result="won"] .end-slab {
 	border-color: var(--ember-hi);

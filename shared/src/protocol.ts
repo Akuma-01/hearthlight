@@ -13,6 +13,8 @@ export const ClientMsg = z.discriminatedUnion('t', [
 	z.object({ t: z.literal('use'), slot: z.union([z.literal(0), z.literal(1)]) }),
 	z.object({ t: z.literal('drop'), slot: z.union([z.literal(0), z.literal(1)]) }),
 	z.object({ t: z.literal('pulse'), angle: finite }),
+	z.object({ t: z.literal('bell') }),
+	z.object({ t: z.literal('guide'), call: z.number().int().nonnegative() }),
 	z.object({ t: z.literal('mark'), kind: z.enum(['coal', 'help', 'back']) }),
 	z.object({ t: z.literal('rematch') }),
 	z.object({ t: z.literal('ping'), ts: finite }),
@@ -40,7 +42,16 @@ export interface PlayerView {
 export interface ItemView { id: number; k: ItemKind; x: number; y: number; }
 export interface LanternView { id: number; x: number; y: number; r: number; life: number; }
 
+export type TrackPoint = [number, number];
+export type HomeView = { runner: string; seconds: number } & (
+	| { kind: 'call'; call: number }
+	| { kind: 'trail'; by: string; path: TrackPoint[]; sheltered: boolean }
+);
+
 export interface Snapshot {
+	home?: HomeView;
+	rack?: ('wood' | 'coal')[];
+	canRing?: boolean;
 	t: 'snapshot';
 	tick: number;
 	ackSeq: number;
@@ -60,9 +71,10 @@ export interface Snapshot {
 	sled: { x: number; y: number; open: boolean } | null;
 }
 
-export interface PlayerStats { id: string; name: string; bot: boolean; fuelCarried: number; rescues: number; downs: number; coal: number; }
+export interface PlayerStats { id: string; name: string; bot: boolean; fuelCarried: number; guides?: number; rescues: number; downs: number; coal: number; }
 
 export type ServerEvent =
+	| { kind: 'homecoming'; who: string; by: string }
 	| { kind: 'pickup'; by: string; item: ItemKind }
 	| { kind: 'feed'; by: string; item: ItemKind; amount: number }
 	| { kind: 'downed'; who: string }

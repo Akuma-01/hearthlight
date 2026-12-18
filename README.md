@@ -4,7 +4,9 @@ A real-time co-op winter survival game for the browser. One to four players shar
 
 No install and no account. Open the link, press **Light the fire**, and you're playing alone with up to three bot companions. Or host a cabin and send the 4-letter code or link to friends.
 
-![Wave one at the cabin](docs/screens/22-wave-cabin.png)
+**Bring Me Home** gives you a choice when a teammate disappears in a whiteout. Spend five fuel to light their footprints, or save it for the fire.
+
+![A path of golden footprints connects Fern to the cabin](docs/screens/23-bring-me-home.png)
 
 ## How to play
 
@@ -12,20 +14,26 @@ No install and no account. Open the link, press **Light the fire**, and you're p
 |---|---|
 | W A S D or arrows | Move |
 | E | Pick up, drag a downed teammate, let go, pry open the sled |
-| E (hold, at the hearth) | Feed the fire, one item every 0.35 s |
+| Hold E at the hearth | Feed fuel from your pack every 0.35 s |
+| Tap E at the hearth with no fuel in your pack | Take one item from the rack and feed it to the fire |
 | 1 / 2 | Use the item in a slot: feed, place a lantern, light a flare |
 | Shift + 1 / 2 | Drop the item in a slot |
 | Q, then 1 / 2 / 3 | Ping: coal here, help me, come back |
-| Mouse + Space or click (inside the cabin) | Hearth Pulse: an aimed beam that lights the way home, even through gusts |
+| Space outside the light | Ring the bell for a teammate |
+| Space or click in the cabin | Answer a bell, or aim a Hearth Pulse with the mouse when nobody has called |
 | M | Mute |
 
 - **Fuel.** During preparation, bots leave one log by the door for you. Follow the gold marker and press E to collect it, then hold E by the hearth. Coal is rare, sits far out and is worth almost three logs. Oil places a Signal Lantern that lights a patch of trail for 45 s.
+- **Fuel rack.** Once the first wave starts, companions stock a four-slot rack. You decide when to burn each delivery. Check the next item under the hearth meter before using it.
+- **Bring Me Home.** Answer within 10 seconds to turn the runner’s route into golden footprints for 12 seconds. The runner stops losing warmth while following them. Bringing them back into hearth light earns a guide credit. An answer costs 5 fuel and shares the pulse’s 20-second cooldown. When you’re the only active human, a companion can run back to answer you.
 - **Warmth.** It drains outside the light and you slow down as it drops. Firelight warms you, and so does the cabin, less so as the fire dies.
 - **Two slots.** You can't carry everything, so the team ends up with runners, gatherers and someone minding the fire without anyone assigning roles.
 - **Downed.** At zero warmth you collapse and have 30 s. A teammate can light a flare next to you, or drag you into the light, where you get up after 3 s. If nobody comes, you drift as a spirit light that shows the team nearby fuel, then respawn at the next lull. Solo players get one automatic self-revive per match.
 - **Gusts.** Wind and snow rise for 3 s, then a whiteout cuts your sight to almost nothing for 5 s.
 - **The Blizzard Director.** Between waves it looks at how the team did and picks the next wave's twist: a headwind on the way home, a freezing mist that halves lantern light, or, for a struggling team, a far-off supply sled of coal that takes two players to open.
 - **You win** if the fire is still burning when wave 5 ends. **You lose** if it stays out for 5 s, or if everyone is down at once.
+
+Survive all five waves to see [the crew at sunrise](docs/screens/24-dawn.png). Press Esc or select **See recap** to skip ahead.
 
 ## Run it locally
 
@@ -53,6 +61,7 @@ Other scripts:
 | `npm test` | Simulation and multiplayer regression tests (Vitest) |
 | `npm run typecheck` | `tsc` for server, client and infra |
 | `npm run sim -- 50` | Headless bot matches, 50 per team size, prints a balance table |
+| `npm run sim:companions -- 50` | Compare idle play, tending the rack and answering bells across the same 50 maps with two companions |
 | `npm run netsim` | Starts a server and runs bot clients with added latency and jitter, measures prediction error |
 | `npm run synth` | Builds and synthesises the CDK stack without deploying |
 
@@ -149,13 +158,13 @@ hearthlight/
                      director.ts (Bedrock), store.ts (DynamoDB / memory),
                      metrics.ts
   server/src/sim/    game.ts (authoritative simulation), bots.ts,
-                     director-rules.ts, headless.ts
+                     footsteps.ts, director-rules.ts, headless.ts
   server/test/       Vitest simulation and multiplayer tests
   client/src/        main.ts (screens, input, HUD), net.ts, sync.ts
-                     (prediction and interpolation), render.ts, audio.ts
+                     (prediction and interpolation), render.ts, dawn.ts, audio.ts
   client/public/     self-hosted fonts, favicon
   infra/             CDK app and stack
-  scripts/           balance.ts, netsim.ts, scenes.mjs (screenshots)
+  scripts/           balance.ts, companions.ts, netsim.ts, scenes.mjs (screenshots)
   docs/              WRITEUP.md, screens/
 ```
 
@@ -163,15 +172,16 @@ hearthlight/
 
 What I ran, and the results:
 
-- **Unit tests:** 22 simulation tests and 7 multiplayer regression tests pass. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
-- **Balance:** headless bot matches, 50 per team size, with today's code:
+- **Unit tests:** 32 simulation tests and 7 multiplayer regression tests pass. The multiplayer tests cover input ordering, movement after reconnect, inventory retention, stale controls, socket replacement, seat expiry and the end-of-match recap.
+- **Companion balance** came from 50 seeded matches per strategy with two bots and a stationary scripted player. Idling won 0 matches. Checking the rack every two seconds and feeding at 70 fuel or below won 36. Adding an answer one second after each bell when fuel exceeded 15 won 41. A companion called during the first minute on 42 maps. These runs used the rules Director.
+- **All-bot balance** used 50 matches per team size. In these runs every bot can feed the fire directly.
 
   | Team | Win rate | Wins below 15 fuel | Median lowest fuel in wins |
   |---|---|---|---|
-  | 1 | 64% | 12 | 37 |
-  | 2 | 72% | 14 | 24 |
-  | 3 | 60% | 14 | 16 |
-  | 4 | 44% | 5 | 34 |
+  | 1 | 54% | 12 | 34 |
+  | 2 | 72% | 14 | 36 |
+  | 3 | 60% | 9 | 36 |
+  | 4 | 60% | 10 | 28 |
 
 - **Network:** In 30-second local runs with 1, 2 and 4 clients, each received 10 snapshots per second. The largest per-client p95 correction was 0.10 units and the largest single correction was 8.03 units. A player is 22 units wide. Reproduce the four-client scenario with `npm run netsim -- 4 60 30 30` (clients, minimum one-way delay in ms, added jitter in ms, duration in seconds).
 - **Reconnect:** Two local Chromium tabs shared a cabin. After a socket drop, the first input resumed at the server's next sequence number. After refreshing and rejoining, the same player moved and the other tab saw the movement.
@@ -190,5 +200,5 @@ What I could **not** test:
 - No touch controls. It needs a keyboard.
 - One EC2 instance: no failover, and a restart ends live matches. Clients show a reconnecting banner, then return to the title screen (tested locally).
 - The CloudFront to EC2 hop is plain HTTP. Traffic is encrypted between the browser and CloudFront only.
-- Balance is tuned against bots, not people. In particular, the 4-player win rate is the lowest of the four team sizes, because bots crowd each other.
+- Balance estimates come from scripted play. Real teams still need to try the rack and bell together.
 - A player who closes the tab mid-match holds their seat for 30 s before it is released.

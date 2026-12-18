@@ -7,6 +7,8 @@ export class Audio {
 	private rumbleGain!: GainNode;
 	private noise!: AudioBuffer;
 	private crackleClock = 0;
+	private quietUntil = 0;
+	private finale?: GainNode;
 	muted = false;
 	fuel = 60;
 	wind = 0.2;
@@ -67,13 +69,14 @@ export class Audio {
 	update(dt: number, nearHearth: number): void {
 		if (!this.ctx) return;
 		const t = this.ctx.currentTime;
-		this.windGain.gain.setTargetAtTime(0.05 + this.wind * 0.5, t, 0.4);
+		const wind = this.finale ? 0 : (0.05 + this.wind * 0.5) * (t < this.quietUntil ? 0.18 : 1);
+		this.windGain.gain.setTargetAtTime(wind, t, 0.4);
 		this.windFilter.Q.value = 0.6 + this.wind * 1.4;
-		const fireLevel = (this.fuel / 100) * (0.35 + 0.65 * nearHearth);
+		const fireLevel = (this.finale ? 0.22 : this.fuel / 100) * (0.35 + 0.65 * nearHearth);
 		this.rumbleGain.gain.setTargetAtTime(fireLevel * 0.55, t, 0.3);
 		this.fireGain.gain.setTargetAtTime(fireLevel, t, 0.3);
 		this.crackleClock -= dt;
-		if (this.crackleClock <= 0 && this.fuel > 0) {
+		if (!this.finale && this.crackleClock <= 0 && this.fuel > 0) {
 			this.crackleClock = 0.03 + Math.random() * (0.5 - this.fuel / 260);
 			this.crackle();
 		}
@@ -108,6 +111,54 @@ export class Audio {
 		o.connect(g).connect(this.master);
 		o.start(t);
 		o.stop(t + dur + 0.05);
+	}
+
+	distress(): void {
+		for (const delay of [0, .32]) {
+			this.tone(784, .7, .14, 'sine', delay);
+			this.tone(1175, .45, .07, 'sine', delay);
+		}
+	}
+
+	homecoming(): void {
+		if (!this.ctx) return;
+		this.quietUntil = this.ctx.currentTime + 2;
+		[392, 494, 587, 784].forEach((f, i) => this.tone(f, 1.2, .13, 'sine', i * .14));
+	}
+
+	resetNight(): void {
+		this.quietUntil = 0;
+		this.finale?.disconnect();
+		this.finale = undefined;
+	}
+
+	dawn(): void {
+		if (!this.ctx) return;
+		this.resetNight();
+		const ctx = this.ctx;
+		const bus = this.finale = ctx.createGain();
+		bus.connect(this.master);
+		// A soft hammer attack, then upper partials that fade before the root.
+		const piano = (note: number, beat: number, level: number) => {
+			const start = ctx.currentTime + .35 + beat * .46;
+			for (const [partial, weight, decay] of [[1, 1, 2.6], [2.002, .39, 1.4], [3.008, .14, .8], [4.02, .05, .32]]) {
+				const osc = ctx.createOscillator();
+				const gain = ctx.createGain();
+				osc.frequency.value = 440 * 2 ** ((note - 69) / 12) * partial;
+				gain.gain.setValueAtTime(0, start);
+				gain.gain.linearRampToValueAtTime(level * weight, start + .012);
+				gain.gain.exponentialRampToValueAtTime(.0001, start + decay);
+				osc.connect(gain).connect(bus);
+				osc.start(start);
+				osc.stop(start + decay);
+			}
+		};
+		[43, 40, 36, 43].forEach((bass, i) => {
+			piano(bass, i * 4, .12);
+			piano(bass + 7, i * 4 + 1, .065);
+		});
+		for (const [beat, note] of [[0, 67], [1, 71], [2, 74], [4, 76], [5.5, 74], [6, 71],
+			[8, 72], [9, 76], [10, 79], [11.5, 76], [12, 74], [13, 71], [14, 67]]) piano(note, beat, .13);
 	}
 
 	bell(): void {

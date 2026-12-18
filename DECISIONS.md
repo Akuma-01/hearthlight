@@ -5,7 +5,7 @@ Each entry is one change from `hearthlight-architecture.md`: what changed and wh
 ## Game rules and numbers
 
 **Burn curve is steeper: 0.85 / 1.1 / 1.3 / 1.45 / 1.65 fuel/s (doc: 0.8 to 1.35).**
-I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, 5 to 14 wins in 50 go below 15 fuel, and win rates stay in a similar band (64 / 72 / 60 / 44%).
+I ran the doc's values through the same headless bots, 50 matches per team size. Win rates were already reasonable (40 / 64 / 48 / 48% for 1 to 4 players), but the wins were comfortable: the median lowest fuel in a win was 40 to 57, and only 2 to 5 wins in 50 dipped below 15 fuel. The brief asks for the fire nearly dying in a normal match. With the steeper curve, the smoulder rule, the smaller light and the other changes below, the latest all-bot runs saw 9 to 14 wins in 50 go below 15 fuel. Win rates were 54 / 72 / 60 / 60%.
 
 **Team burn scaling is 0.44 / 0.64 / 0.74 / 0.8 for 1 to 4 players (doc: 0.5 / 0.75 / 0.9 / 1.0).**
 This keeps the steeper curve survivable for small teams. Bots count toward team size. Bots are worse carriers than people, so treat these as a starting point for real playtests, not final values.
@@ -110,6 +110,15 @@ The forest brightens at dawn. A thin ring marks the actual hearth radius even as
 **Illustrated menu with falling snow and a companion selector.**
 "Light the fire" starts a solo match with 0 to 3 bots in one click, which meets the 30-second rule. Hosts can add bots to their cabins too. In rooms with a human player, bots leave one doorway log for the team during preparation. A marker follows visible fuel, then the hearth, until the player feeds the fire.
 
+**Bring Me Home shares the hearth pulse.**
+The server records each trip from the door, trims loops and limits the route to 112 samples plus the endpoints. The answer includes the call’s tick so a delayed message cannot spend fuel on the next rescue. Snapshots carry the lit path across reconnects. Only the caller gets protection within 34 units of it. Returning to hearth light earns the guide credit.
+
+**Companions gather fuel and leave the timing to players.**
+After preparation, bots in a human team stock up to four pieces on the rack. Each tap burns one. Bots can ask for help once per whiteout when a human is in the light. If a lone player calls instead, the nearest available bot heads for the cabin to answer.
+
+**Sunrise uses the crew from the final snapshot.**
+Canvas draws the survivors around the fire as the sky changes. Reduced motion shows the final composition immediately. Web Audio fades the wind and plays an original piano melody built from oscillators. The player can skip to the recap at any time.
+
 **Ping is Q, then 1 / 2 / 3; also Q then click.**
 As in the doc, plus a small on-screen menu.
 
@@ -125,6 +134,6 @@ They were used to script screenshots of specific moments. The server ignores dev
 ## AI tools used during development
 
 - **Claude Code** (Anthropic): planning, writing the code, tests, infrastructure and documentation, running the test, balance, network and screenshot scripts, and reviewing screenshots.
-- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, rescue feedback and match recap.
+- **Codex** (OpenAI) helped diagnose and fix multiplayer reconnects and network timing, add regression tests, and verify the results with Chromium and simulated latency. It also helped implement the menu, Canvas art and animation, gameplay hints, Bring Me Home, companion behavior and balance tests, the sunrise animation and score, rescue feedback and match recap.
 - **OpenAI image generation** produced the title and lobby background [winter-night.png](client/public/winter-night.png). The prompt described a moonlit alpine forest in gouache, two travelers in orange and blue parkas, and a lantern-lit cabin, with dark space at left for the menu.
 - **Amazon Bedrock (Nova Micro)** runs inside the game as the Blizzard Director. It was not called during development, because no working AWS credentials were available. See the README.

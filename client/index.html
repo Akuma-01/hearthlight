@@ -49,7 +49,7 @@
 			<span><i class="hex">E</i> Pick up / feed / drag</span>
 			<span><i class="hex">1</i><i class="hex">2</i> Use</span>
 			<span><i class="hex">Q</i> Ping</span>
-			<span><i class="hex wide">Space</i> Hearth pulse</span>
+			<span><i class="hex wide">Space</i> Bell / pulse</span>
 		</div>
 	</section>
 
@@ -83,7 +83,7 @@
 			<div class="meter"><span class="tag tag-ice">Warmth</span>
 				<div class="segs" id="warmth-segs"></div><span class="num" id="warmth-num"></span>
 			</div>
-			<div class="hud-notes"><span id="pulse-state" class="note"></span><span id="modifier"
+			<div class="hud-notes"><span id="rack" class="note"></span><span id="pulse-state" class="note"></span><span id="modifier"
 					class="note ice"></span></div>
 		</div>
 		<ul id="team" class="hud-right"></ul>
@@ -97,6 +97,11 @@
 				</div>
 			</div>
 		</div>
+		<div id="home" class="hidden" role="status">
+			<i class="home-bell"></i>
+			<div><strong id="home-title"></strong><span id="home-tip"></span></div>
+			<b id="home-time" aria-hidden="true"></b>
+		</div>
 		<div id="banner" role="status" class="banner"></div>
 		<div id="ping-menu" class="ping-menu hidden">
 			<button data-mark="coal" class="action"><i class="hex">1</i>Coal here</button>
@@ -105,6 +110,11 @@
 		</div>
 		<div id="toasts" role="status" class="toasts"></div>
 		<div id="net" class="net"></div>
+	</section>
+
+	<section id="dawn" class="screen hidden">
+		<div><p class="eyebrow">Five waves survived</p><h2>Dawn breaks</h2></div>
+		<button class="chip-btn" id="see-recap">See recap</button>
 	</section>
 
 	<section id="end" class="screen hidden">
@@ -117,9 +127,10 @@
 				<thead>
 					<tr>
 						<th>Player</th>
-						<th>Fuel carried</th>
+						<th>Fuel used</th>
 						<th>Coal</th>
 						<th>Rescues</th>
+						<th>Guides</th>
 						<th>Downs</th>
 					</tr>
 				</thead>

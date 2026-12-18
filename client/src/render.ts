@@ -1,5 +1,6 @@
 import { CONFIG, lightRadius, type ItemKind, type MarkKind, type Phase } from '../../shared/src/config';
-import type { ItemView, LanternView, PlayerView } from '../../shared/src/protocol';
+import { paintDawn } from './dawn';
+import type { Snapshot, ItemView, LanternView, PlayerView } from '../../shared/src/protocol';
 import { mulberry32 } from '../../shared/src/rng';
 import type { World } from '../../shared/src/world';
 
@@ -14,6 +15,8 @@ export interface Scene {
 	me: PlayerView | null;
 	mePos: { x: number; y: number };
 	target?: { x: number; y: number };
+	home: Snapshot['home'];
+	rack: Snapshot['rack'];
 	strides: Map<string, number>;
 	players: PlayerView[];
 	colorOf: (id: string) => string;
@@ -59,6 +62,7 @@ export class Renderer {
 	private zoom = 1;
 	private dpr = 1;
 	private cam = { x: 0, y: 0 };
+	private dawnPainted = false;
 	private flicker = 1;
 	private flickerTarget = 1;
 
@@ -72,6 +76,7 @@ export class Renderer {
 	}
 
 	resize(): void {
+		this.dawnPainted = false;
 		this.dpr = Math.min(2, devicePixelRatio || 1);
 		this.w = innerWidth;
 		this.h = innerHeight;
@@ -83,6 +88,7 @@ export class Renderer {
 	}
 
 	setWorld(world: World): void {
+		this.dawnPainted = false;
 		this.world = world;
 		this.flames.length = 0;
 		this.cabinSprite = this.makeCabin(world);
@@ -135,6 +141,21 @@ export class Renderer {
 		ctx.fillRect(this.cam.x - this.w / z, this.cam.y - this.h / (z * TILT), (this.w / z) * 2, (this.h / (z * TILT)) * 2);
 		if (this.cabinSprite) ctx.drawImage(this.cabinSprite, world.cabin.x - 40, world.cabin.y - 40);
 		this.drawHearthBed(s);
+		if (s.rack) {
+			ctx.save();
+			ctx.translate(world.hearth.x + 65, world.hearth.y - 29);
+			ctx.fillStyle = '#281823'; ctx.fillRect(-21, -13, 42, 26);
+			ctx.fillStyle = '#935732'; ctx.fillRect(-19, -10, 38, 20);
+			s.rack.forEach((item, i) => {
+				ctx.save();
+				ctx.translate(i % 2 ? 9 : -9, i < 2 ? -5 : 5);
+				ctx.scale(.66, .7);
+				ctx.rotate(-.5);
+				drawItem(ctx, item, 0, 0, s.now);
+				ctx.restore();
+			});
+			ctx.restore();
+		}
 		for (const it of s.items) drawItem(ctx, it.k, it.x, it.y, s.now);
 		if (s.sled) this.drawSled(s.sled);
 		this.drawContactShadows(s);
@@ -162,7 +183,79 @@ export class Renderer {
 		this.drawSnow(s);
 		this.drawGust(s);
 		this.drawFrost(s);
+		if (s.home) {
+			ctx.save();
+			flat();
+			this.drawTrail(s);
+			// The trail cuts through the whiteout, but stays under the runner's boots.
+			const runner = s.players.find(p => p.id === s.home!.runner);
+			if (runner?.s === 'ok') this.drawPlayer(runner, s);
+			ctx.restore();
+		}
 		this.drawEdgeArrows(s);
+	}
+
+	drawDawn(time: number, players: PlayerView[], colorOf: Scene['colorOf']): void {
+		if (this.dawnPainted) return;
+		this.dawnPainted = reducedMotion.matches || time >= 9;
+		this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+		const crew = players.filter(p => p.s === 'ok');
+		paintDawn(this.ctx, this.w, this.h, reducedMotion.matches ? 7 : Math.max(0, time), this.treeSprites, crew.length,
+			(i, direction, step) => this.paintPlayer(crew[i], colorOf(crew[i].id), direction, step, time * 1000));
+	}
+
+	private drawTrail(s: Scene): void {
+		const h = s.home!;
+		const runner = s.players.find(p => p.id === h.runner);
+		if (!runner) return;
+		const ctx = this.ctx;
+		const t = reducedMotion.matches ? 0 : s.now / 1000;
+		ctx.lineCap = 'round';
+		ctx.lineJoin = 'round';
+		if (h.kind === 'trail') {
+			const path = new Path2D();
+			for (const [x, y] of h.path) path.lineTo(x, y);
+			for (const [width, color] of [[CONFIG.home.radius * 2, '#ffc14b16'], [48, '#ffbc391c'], [33, '#ff9a2733'], [21, '#ff86184a'], [2, '#ffec9880']] as const) {
+				ctx.strokeStyle = color;
+				ctx.lineWidth = width;
+				ctx.stroke(path);
+			}
+			// Walk the polyline towards the door, spacing prints by distance.
+			let next = 10, n = 0;
+			for (let i = h.path.length - 1; i > 0; i--) {
+				const [x, y] = h.path[i];
+				const [u, v] = h.path[i - 1];
+				const len = Math.hypot(u - x, v - y);
+				while (next < len) {
+					const k = next / len;
+					ctx.save();
+					ctx.translate(x + (u - x) * k, y + (v - y) * k);
+					ctx.rotate(Math.atan2(v - y, u - x));
+					const side = n % 2 ? 1 : -1;
+					ctx.translate(0, side * 5);
+					ctx.fillStyle = '#994110';
+					ctx.beginPath(); ctx.roundRect(-7, -4, 14, 8, 4); ctx.fill();
+					ctx.fillStyle = '#fff7c6';
+					ctx.beginPath(); ctx.roundRect(-1, -3, 7, 6, 2); ctx.fill();
+					ctx.fillRect(-5, -2.5, 3, 5);
+					const spark = (1 + Math.sin(n * .62 - t * 6)) / 2;
+					ctx.globalAlpha = spark;
+					ctx.fillStyle = '#fffadd';
+					ctx.beginPath(); ctx.arc(0, side * (7 + spark * 8), 2.6, 0, Math.PI * 2); ctx.fill();
+					if (n % 4 === 2) {
+						ctx.strokeStyle = '#fff9cc'; ctx.lineWidth = 3;
+						ctx.beginPath(); ctx.moveTo(7, -side * 10); ctx.lineTo(12, -side * 5); ctx.lineTo(7, 0); ctx.stroke();
+					}
+					ctx.restore();
+					next += 19;
+					n++;
+				}
+				next -= len;
+			}
+		}
+		ctx.strokeStyle = h.kind === 'call' ? '#ffbb57' : h.sheltered ? '#fff4a5' : '#ff8e7a';
+		ctx.lineWidth = 2;
+		ctx.beginPath(); ctx.arc(runner.x, runner.y, 20 + Math.sin(t * 5) * 3, 0, 2 * Math.PI); ctx.stroke();
 	}
 
 	private proj(x: number, y: number, lift = 0): [number, number] {
@@ -373,10 +466,15 @@ export class Renderer {
 		const ctx = this.ctx;
 		const color = s.colorOf(p.id);
 		const face = s.facing.get(p.id) ?? Math.PI / 2;
-		const fx = Math.cos(face);
-		const front = Math.sin(face) > -0.4;
 		const step = reducedMotion.matches ? 0 : Math.sin(s.strides.get(p.id) ?? 0);
 		this.upright(p.x, p.y);
+		this.paintPlayer(p, color, face, step, s.now);
+	}
+
+	private paintPlayer(p: PlayerView, color: string, face: number, step: number, now: number): void {
+		const ctx = this.ctx;
+		const fx = Math.cos(face);
+		const front = Math.sin(face) > -0.4;
 		ctx.save();
 		const oval = (x: number, y: number, rx: number, ry: number, fill: string) => {
 			ctx.fillStyle = fill;
@@ -437,7 +535,7 @@ export class Renderer {
 			ctx.save();
 			ctx.translate(front ? (i ? 12 : -12) : 0, -12 - i * 5);
 			ctx.scale(.6, .6);
-			drawItem(ctx, item, 0, 0, s.now);
+			drawItem(ctx, item, 0, 0, now);
 			ctx.restore();
 		});
 		ctx.restore();
@@ -877,7 +975,7 @@ export class Renderer {
 		}
 		for (const m of s.marks) if (m.until > s.now) targets.push({ x: m.x, y: m.y, color: m.color, label: MARK_TEXT[m.kind] });
 		if (s.sled && !s.sled.open) targets.push({ x: s.sled.x, y: s.sled.y, color: '#9cc7ff', label: 'Sled' });
-		if (!blind || pulseOn) targets.push({ x: world.hearth.x, y: world.hearth.y, color: pulseOn ? '#ffd08a' : 'rgba(255, 190, 110, 0.55)', label: 'Hearth' });
+		if (!blind || pulseOn || s.home?.kind === 'trail') targets.push({ x: world.hearth.x, y: world.hearth.y, color: pulseOn || s.home?.kind === 'trail' ? '#ffd08a' : 'rgba(255, 190, 110, 0.55)', label: 'Hearth' });
 		const ctx = this.ctx;
 		const m = 34;
 		for (const t of targets) {

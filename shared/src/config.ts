@@ -48,6 +48,8 @@ export const CONFIG = {
 
 	lantern: { radius: 90, life: 45 },
 	pulse: { cooldown: 20, cost: 5, speed: 900, range: 1500 },
+	home: { callSeconds: 10, trailSeconds: 12, radius: 34, spacing: 22, maxPoints: 112 },
+	rackSize: 4,
 	mark: { life: 5, cooldown: 2 },
 
 	items: {

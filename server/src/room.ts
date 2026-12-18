@@ -102,6 +102,8 @@ export class Room {
 			case 'input': g?.queueInput(seatId, { seq: msg.seq, dx: msg.dx, dy: msg.dy, act: msg.act }); return;
 			case 'use': g?.use(seatId, msg.slot); return;
 			case 'drop': g?.drop(seatId, msg.slot); return;
+			case 'bell': g?.ring(seatId); return;
+			case 'guide': g?.guide(seatId, msg.call); return;
 			case 'pulse': g?.pulse(seatId, msg.angle); return;
 			case 'mark': g?.mark(seatId, msg.kind); return;
 			case 'rematch':
